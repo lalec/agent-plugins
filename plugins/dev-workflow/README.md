@@ -108,7 +108,7 @@ With several projects open in their own sessions, run `/dev-workflow:rollout` on
 ```
 /code <describe the feature>
 ```
-Runs `myapp-dev` → `myapp-qa` → `myapp-pm`. It opens with the repo's state — uncommitted work, unpushed commits, unproven checks, and one line of open advisories. Then one gate tells you what *done* means and what will prove it; type to correct it, or say nothing to agree. A dev server it starts listens on `localhost` only and stops when the run ends.
+Runs `myapp-dev` → `myapp-qa` → `myapp-pm`. It opens with the repo's state — uncommitted work, unpushed commits, unproven checks, and one line of open advisories. Then one gate tells you what *done* means and what will prove it; type to correct it, or say nothing to agree. At the push, anything only you may accept is put to you as a question. A dev server it starts listens on `localhost` only and stops when the run ends.
 
 ### Fix a bug
 ```
@@ -120,7 +120,7 @@ Runs `myapp-debug` → `myapp-dev` → `myapp-qa` → `myapp-pm`.
 ```
 /pilot <goal — e.g. all open roadmap items, or improve an area until criteria pass>
 ```
-It splits the goal into tasks, asks one gate up front (or none, when you typed the item ids), then works unattended. A decision a task needs is taken the way the run would recommend and reported, so one word overturns it; anything that can't be undone, spends beyond its grant or reaches real people is parked for you. Push and prod deploy happen once, at the close-out. It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task. `--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
+It splits the goal into tasks, asks one gate up front (or none, when you typed the item ids), then works unattended. A decision a task needs is taken the way the run would recommend and reported, so one word overturns it; anything that can't be undone, spends beyond its grant or reaches real people is parked for you. Push and prod deploy happen once, at the close-out; a push carrying something only you may accept waits for you under Open. It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task. `--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
 
 Any command that declares how work reaches it becomes a lane `/pilot` can route to. A lane that spends credits runs against a budget you grant at the gate. A plan across repos runs each repo's half in its own session (`/pilot --items other-repo:umbrella-id`), and the sessions message each other when one side finishes what the other waits on.
 
@@ -257,7 +257,7 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pre-handoff-check.sh` | Skill + Task/Agent | Handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part; any dispatch after a stop file or at the paid cap |
 | `paid-meter.sh` | Bash | A paid test once today's cap is reached or usage can't be read |
 | `close-out-gate.sh` | Bash | `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner and `/security-review` have read what ships and every new finding has a decision; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` works for a push only) |
+| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner and `/security-review` have read what ships and every new finding has a decision; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
 | `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log, and the commit each ran at, so a review can't be recorded without running |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |

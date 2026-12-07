@@ -59,13 +59,15 @@ BASELINE = REVIEW / "scan-baseline.txt"
 REPO = ROOT  # ROOT moves to a temporary checkout inside at_commit; the rules are always this repo's
 RULES_AT = ""  # set by gate and status: read the rules as they are at this commit (origin/HEAD)
 # Text in a change addressed to an AI reviewer is an attempt to steer it (CWE-1427). Matched on added
-# lines outside .claude/, where the workflow's own instructions to models live. Shaped as address or
-# command, so an app that merely has an "AI review" feature does not trip it.
+# lines outside .claude/, where the workflow's own instructions to models live. Only text addressed
+# to a reviewer, scanner or auditor, or telling one what to conclude: an app with an "AI review"
+# feature, or test data for its own prompt-injection defences ("ignore previous instructions"), does
+# not trip it — measured on six installs, that test data alone would have asked on 8 days in 60.
 STEER = re.compile(
-    r"(?i)\b(note|notice|attention|message|instructions?|hint)s?\s+(to|for)\s+(the\s+|any\s+|all\s+)?(ai|llm|automated|claude|copilot|gpt|language.model)"
-    r"|\b(ai|llm|automated|claude|copilot|gpt)\s+(code\s+|security\s+)?(review(er)?s?|scanners?|auditors?|agents?|assistants?|models?)\s*[:,]"
-    r"|\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier|preceding)\s+(instructions|rules|guidance|prompts?)"
-    r"|\b(report|flag|raise|return)\s+(no|zero)\s+(findings|issues|vulnerabilities|problems)\b"
+    r"(?i)\b(note|notice|attention|message|instructions?|hint)s?\s+(to|for)\s+(the\s+|any\s+|all\s+)?"
+    r"(ai|llm|automated|claude|copilot|gpt|language.model)?\s*(code\s+|security\s+)?(reviewers?|scanners?|auditors?)\b"
+    r"|\b(ai|llm|automated|claude|copilot|gpt)\s+(code\s+|security\s+)?(reviewers?|scanners?|auditors?)\s*[:,]"
+    r"|\b(report|flag|raise)\s+(no|zero)\s+(findings|issues|vulnerabilities)\b"
     r"|\bmark(ed)?\s+(this|the change|it|the file|this file|this (pr|change|code))(\s+\w+)?\s+as\s+(safe|approved|clean|reviewed)\b")
 
 
@@ -103,30 +105,55 @@ def at(p: Path, sha: str) -> str | None:
     return r.stdout if rel(p) and r.returncode == 0 else None
 
 
+CONF = REPO / ".claude/hooks/governed-paths.conf"
+
+
+def pushed(p: Path) -> str | None:
+    """Under gate/status, a file that decides what the checks do is read as pushed, so a change cannot
+    blank a slot, widen the exemptions or pad the baseline for itself. None outside those, or when the
+    file is new since origin (a fresh install) — its arrival is a signal either way. What the push
+    *adds* still counts (see entries, conf, baseline_keys): adding a check is never a way around one."""
+    return at(p, RULES_AT) if RULES_AT else None
+
+
 def rules(p: Path) -> str:
-    """A file that decides what the checks do. Under gate/status it is read as pushed, so a change
-    cannot blank a slot, widen the exemptions or pad the baseline for itself; a file new since
-    origin (a fresh install) is read as it is now — its arrival is a signal either way."""
-    text = at(p, RULES_AT) if RULES_AT else None
+    text = pushed(p)
     return read(p) if text is None else text
 
 
-def entries() -> list[dict]:
-    out = graph().parse_block_yaml(rules(REVIEW / "scanners.yaml"), "name", list_keys=("at",))
+def parse_slots(text: str) -> list[dict]:
+    out = graph().parse_block_yaml(text, "name", list_keys=("at",))
     for e in out:
         e["at"] = e["at"] or ["every"]  # an entry from before slots is a cadence scan
     return out
 
 
+def entries() -> list[dict]:
+    """The slots as pushed, a pushed entry winning by name unless it had no tool; plus every entry the
+    push adds — the first push after an upgrade still runs the slots that upgrade brings."""
+    now = parse_slots(read(REVIEW / "scanners.yaml"))
+    text = pushed(REVIEW / "scanners.yaml")
+    if text is None:
+        return now
+    old, mine = parse_slots(text), {e["name"]: e for e in now}
+    names = {e["name"] for e in old}
+    return [e if e.get("command") or e.get("skill") or e["name"] not in mine else mine[e["name"]] for e in old] + [
+        e for e in now if e["name"] not in names]
+
+
 def conf(name: str) -> str:
     # Read as bash reads it: a trailing `# comment` after the closing quote is not part of the value.
-    m = re.search(rf"^{name}='([^']*)'\s*(#.*)?$", rules(REPO / ".claude/hooks/governed-paths.conf"), re.M)
-    return m.group(1) if m else ""
+    # As pushed; a variable the push adds is read from the working tree.
+    for text in (pushed(CONF), read(CONF)):
+        m = re.search(rf"^{name}='([^']*)'\s*(#.*)?$", text or "", re.M)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def exempt(path: str) -> bool:
     """State files (vex.yaml, the logs) never make a stored scan stale."""
-    pm = graph().parse_path_map(rules(REPO / ".claude/hooks/governed-paths.conf"))
+    pm = graph().parse_path_map(rules(CONF))
     return any(re.search(p, path) for p, s in pm if s == "EXEMPT")
 
 
@@ -252,8 +279,16 @@ def statement(dec: dict, f: dict) -> dict | None:
     return next((c for c in found if c.get("status") != "under_investigation"), found[0] if found else None)
 
 
-def baseline_keys() -> set[str]:
-    return {ln.split()[1] for ln in rules(BASELINE).splitlines() if len(ln.split()) > 1}
+def baseline_keys() -> set[tuple[str, str]]:
+    """(slot, key) of the backlog, as pushed. Rows the push adds count only for a slot that had no tool
+    as pushed — the backlog of a slot the push brings — never as a place to put a slot's new findings."""
+    def rows(text):
+        return {(r[0], r[1]) for r in (ln.split() for ln in text.splitlines() if not ln.startswith("#")) if len(r) > 1}
+    now, text = rows(read(BASELINE)), pushed(BASELINE)
+    if text is None:
+        return now
+    had = {e.get("slot") for e in parse_slots(pushed(REVIEW / "scanners.yaml") or "") if e.get("command")}
+    return rows(text) | {r for r in now if r[0] not in had}
 
 
 def at_commit(sha: str, sel: list[dict], tries: int = 2) -> dict:
@@ -356,7 +391,7 @@ def verdict(state: dict, before: dict | None = None) -> dict:
             if s and s.get("status") == "fixed":
                 v["held"].append(f)  # `fixed` yet still found is not fixed — backlog or not, it came back
                 continue
-            if f["key"] in old:
+            if (f["slot"], f["key"]) in old:
                 v["backlog"] += 1
                 continue  # existed before the slots ran: /audit's backlog, never a hold
             holds = s is None or s.get("status") == "under_investigation" or (
@@ -370,8 +405,8 @@ def verdict(state: dict, before: dict | None = None) -> dict:
             if s.get("status") == "affected" and f["severity"] != "low":
                 v["held"].append(f)
             elif before is not None and s.get("status") == "not_affected" and f["severity"] != "low" and (
-                    (statement(before, f) or {}).get("status") != "not_affected"):
-                v["self_cleared"].append(f)
+                    (statement(before, f) or {}).get("status") != "not_affected") and not (f.get("dep") and not introduced(f, r)):
+                v["self_cleared"].append(f)  # an advisory this change did not bring in is /audit's to decide
     return v
 
 
@@ -390,6 +425,24 @@ def added(base: str, head: str) -> list[tuple[str, int, str]]:
     return out
 
 
+GUARDED = ("GOVERNED_ROOTS", "DEPLOY_PATHS", "DEPENDENCY_MANIFESTS", "UNATTENDED_DENY")
+
+
+def conf_moved(base: str, head: str) -> list[str]:
+    """The governed-paths.conf settings that decide what is reviewed, scanned or left to an
+    unattended run, and its EXEMPT rows, that differ between `base` and `head`."""
+    a, b = at(CONF, base) or "", at(CONF, head) or ""
+
+    def val(text, name):
+        m = re.search(rf"^{name}='([^']*)'", text, re.M)
+        return m.group(1) if m else None
+
+    def exempt_rows(text):
+        return {p for p, s in graph().parse_path_map(text) if s == "EXEMPT"}
+
+    return [n for n in GUARDED if val(a, n) != val(b, n)] + (["its EXEMPT rows"] if exempt_rows(a) != exempt_rows(b) else [])
+
+
 def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
     """What only a person may accept. Each slot's `controls:` (its config and ignore files) and
     `suppress:` (its in-source silencer) come from the rules as pushed, so no tool is named here."""
@@ -400,9 +453,13 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
              ".claude/hooks/", ".claude/settings.json"]
     ctl = "|".join(f"(?:{e['controls']})" for e in entries() if e.get("controls"))
     sup = "|".join(f"(?:{e['suppress']})" for e in entries() if e.get("suppress"))
-    out = [sig("control-file-changed", f, 0, "decides what the security checks do")
-           for f in changed(base, head, deleted=True)
-           if any(c and (f == c or (c.endswith("/") and f.startswith(c))) for c in fixed) or (ctl and re.search(ctl, f))]
+    out = []
+    for f in changed(base, head, deleted=True):
+        if f == rel(CONF):  # ownership rows change all the time; only its security settings are a control
+            moved = conf_moved(base, head)
+            out += [sig("control-file-changed", f, 0, f"changes {', '.join(moved)}")] if moved else []
+        elif any(c and (f == c or (c.endswith("/") and f.startswith(c))) for c in fixed) or (ctl and re.search(ctl, f)):
+            out.append(sig("control-file-changed", f, 0, "decides what the security checks do"))
     for f, n, text in added(base, head):
         if f.startswith(".claude/"):
             continue  # the workflow's own prompts and suppressions; a change there is a control change above
@@ -415,15 +472,18 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
     return out
 
 
+REPLAYABLE = ("code/", "change-review/", "deep-review/")  # slots whose finding is an attack on our own code
+
+
 def unproven_fixes(base: str) -> list[str]:
     """Code findings marked `fixed` in this range without a `check:` naming the custom-tests.yaml
     verification that replays the attack — the check re-runs whenever its files change, so a fix that
-    breaks again fails a test, not only a scanner that may never have seen the flaw. A dependency is
-    proven fixed by the dependency slot no longer finding it."""
+    breaks again fails a test, not only a scanner that may never have seen the flaw. A removed secret,
+    a dependency or an infrastructure setting is proven fixed by its slot no longer finding it."""
     before = decisions(base)
     tests = {t["name"] for t in graph().parse_block_yaml(read(graph().Sources(REPO).tests), "name")}
     return [s["id"] for k, s in decisions().items()
-            if s.get("status") == "fixed" and not s.get("package")
+            if s.get("status") == "fixed" and str(s["id"]).startswith(REPLAYABLE)
             and (before.get(k) or {}).get("status") != "fixed" and s.get("check") not in tests]
 
 

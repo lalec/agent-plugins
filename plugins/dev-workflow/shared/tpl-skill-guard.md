@@ -504,7 +504,7 @@ project_push() {
 
 ## § security-gate.sh
 
-Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or the change review has not recorded a result for governed or deploy paths in the range. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by; a change-review record counts only when `skill-mark.sh` saw that skill run at the recorded commit. A project with no remote passes — there is nothing to push to. `CLOSEOUT_OVERRIDE=1 git push …` bypasses the push half only; a prod deploy has no override.
+Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or the change review has not recorded a result for governed or deploy paths in the range. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by; a change-review record counts only when `skill-mark.sh` saw that skill run at the recorded commit. A project with no remote passes — there is nothing to push to. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
 
 Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"` and `"if": "Bash(srun *)"`, so the hook starts only for a command that may push — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
 
@@ -522,7 +522,7 @@ if [ -n "$CMD" ]; then
     exit 2
   fi
   project_push "$CMD" || exit 0
-  echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && exit 0
+  echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && OVERRIDE=1
 elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
   echo "$ARGS" | grep -qiE "target[[:punct:][:space:]]*prod" || exit 0
 else
@@ -530,23 +530,25 @@ else
 fi
 ROOT="${CLAUDE_PROJECT_DIR:-.}"
 [ -z "$(git -C "$ROOT" remote 2>/dev/null)" ] && exit 0   # nothing to push to
-OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate 2>&1); RC=$?
-[ "$RC" -eq 0 ] && exit 0
-if [ "$RC" -eq 3 ]; then
-  # Signals: only a person may accept them. Ask when one is here — Claude Code puts the question to
-  # the user, the model cannot answer it. Inside a /pilot run, or with nobody attending, hold instead.
-  SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
+SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
+# Only a person may accept a signal or the override: Claude Code asks the user, and the model cannot
+# answer. Inside a /pilot run of this session, or with nobody attending, hold instead.
+person() {
   if [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = "1" ] && [ "$(sed -n 2p "$ROOT/.claude/pilot/running" 2>/dev/null)" != "$SID" ]; then
-    jq -n --arg r "$(printf '%s\n' "$OUT" | head -40)" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask",
-      permissionDecisionReason: ("Security signals only you can accept — read each, then allow or refuse:\n" + $r)}}'
+    jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'
     exit 0
   fi
-  printf '%s\n' "$OUT" >&2
-  echo "Held for a person: report each SIGNAL line as needing the user; the push asks them when they run it in an attended session." >&2
+  printf '%s\n' "$1" >&2
+  echo "Held for a person: report this as needing the user; the push asks them when they run it in their own session." >&2
   exit 2
-fi
+}
+[ -n "$OVERRIDE" ] && person "Emergency override: push without the security checks (CLOSEOUT_OVERRIDE=1) — allow only if you meant to."
+OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate 2>&1); RC=$?
+[ "$RC" -eq 0 ] && exit 0
+[ "$RC" -eq 3 ] && person "Security signals only you can accept — read each, then allow or refuse:
+$(printf '%s\n' "$OUT" | head -40)"
 printf '%s\n' "$OUT" >&2
-echo "Fix what is listed, per <PREFIX>-review/references/security-review.md § Before ship.${CMD:+ Emergency override for a push only: CLOSEOUT_OVERRIDE=1 git push …}" >&2
+echo "Fix what is listed, per <PREFIX>-review/references/security-review.md § Before ship.${CMD:+ Emergency override for a push only, which asks the user: CLOSEOUT_OVERRIDE=1 git push …}" >&2
 exit 2
 ```
 

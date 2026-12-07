@@ -282,9 +282,9 @@ Every finding `scan.py` prints as `NEW` gets one VEX statement in `vex.yaml`, ke
 
 | Status | Means | Requires |
 |---|---|---|
-| `affected` | exploitable here | the path `<untrusted source> → <file:line> → <vulnerable API>`, an action, and a CWE id |
+| `affected` | exploitable here | the path `<untrusted source> → <file:line> → <vulnerable API>`, an action, and a CWE id. For a code finding (the code, change-review or deep-review slot) the action names the `custom-tests.yaml` verification the fix adds to replay the attack |
 | `not_affected` | not exploitable here, or not what the tool thinks it is | one justification from the five below |
-| `fixed` | remediated | the commit — and the tool no longer reports it; `fixed` but still found holds. A code finding also names in `check:` the `custom-tests.yaml` verification that replays the attack and shows it no longer lands — it re-runs whenever its files change, so a fix that breaks again fails a test, not only a scanner that may never have seen the flaw |
+| `fixed` | remediated | the commit — and the tool no longer reports it; `fixed` but still found holds. A code finding (the code, change-review or deep-review slot) also names in `check:` the `custom-tests.yaml` verification that replays the attack and shows it no longer lands — it re-runs whenever its files change, so a fix that breaks again fails a test, not only a scanner that may never have seen the flaw |
 | `under_investigation` | seen, not yet decided | nothing — this is the untriaged state |
 
 The five justifications **are** the triage questions, in cost order. First "no" wins:
@@ -363,7 +363,7 @@ statements:
     action: '<what to do about it>'      # REQUIRED on affected
     cwe: CWE-<n>                         # REQUIRED on affected
     addressed: <roadmap **Id:**>         # set once an affected one is filed
-    check: <custom-tests.yaml name>      # REQUIRED on fixed for a code finding — the verification that replays the attack
+    check: <custom-tests.yaml name>      # REQUIRED on fixed for a code, change-review or deep-review finding — replays the attack
     commit: <sha7>                       # REQUIRED, every status — the code commit this status
                                          #   was decided against; on under_investigation, the one
                                          #   it was first seen at. Without it the statement is

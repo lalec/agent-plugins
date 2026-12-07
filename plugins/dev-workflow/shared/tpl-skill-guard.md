@@ -504,7 +504,7 @@ project_push() {
 
 ## § security-gate.sh
 
-Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or the change review has not recorded a result for governed or deploy paths in the range. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by; a change-review record counts only when `skill-mark.sh` saw that skill run at the recorded commit. A project with no remote passes — there is nothing to push to. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
+Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
 
 Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"` and `"if": "Bash(srun *)"`, so the hook starts only for a command that may push — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
 
@@ -626,7 +626,7 @@ exit 0
 
 ## § skill-mark.sh
 
-Records each invoked skill to a session-scoped marker file. Used by `skill-guard.sh`, `dependency-guard.sh`, and `package-edit-guard.sh` to verify a skill was loaded, and by `<PREFIX>-log` to derive the delivery log's `**Skills:**` field. The marker key must match the guards' derivation exactly: session id alone. It also notes the commit each skill ran at in the repo's git folder (`dev-workflow-skill-runs`, the last 200 to 500 lines kept), which `scan.py record` requires before it stores a change-review result — the model reports what the review found, but not whether it ran.
+Records each invoked skill to a session-scoped marker file. Used by `skill-guard.sh`, `dependency-guard.sh`, and `package-edit-guard.sh` to verify a skill was loaded, and by `<PREFIX>-log` to derive the delivery log's `**Skills:**` field. The marker key must match the guards' derivation exactly: session id alone.
 
 **Do not key this per agent.** Subagents inherit the parent's `transcript_path`, so `basename "$TRANSCRIPT"` returns the session id itself — a per-agent suffix is provably always equal to the session id (verified across 12 real markers on a machine that had run `/code`, `/fix` and `/pilot` pipelines: every filename's two halves were identical). Session scope is also what makes the `Skills:` derivation work at all, since `<PREFIX>-review` and `<PREFIX>-debug` only ever load inside subagents.
 
@@ -638,12 +638,6 @@ SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 SKILL=$(echo "$INPUT" | jq -r '.tool_input.skill // empty' 2>/dev/null)
 [ -z "$SKILL" ] && exit 0
 echo "$SKILL" >> "/tmp/<PREFIX>-skills-${SESSION_ID}"  # session-scoped — see skill-guard.sh
-# The commit each skill ran at, beside the repo's git data: `scan.py record` takes a model-run slot's
-# result only when its skill ran at the commit being recorded.
-GITDIR=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --absolute-git-dir 2>/dev/null) || exit 0
-RUNS="$GITDIR/dev-workflow-skill-runs"
-echo "$SKILL $(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse HEAD 2>/dev/null)" >> "$RUNS"
-[ "$(wc -l < "$RUNS")" -gt 500 ] && tail -n 200 "$RUNS" > "$RUNS.tmp" && mv "$RUNS.tmp" "$RUNS"
 exit 0
 ```
 
@@ -817,23 +811,17 @@ exit 0
 
 ## § scan-due.sh
 
-Fires on `SessionStart` for `startup|resume` — not after a compaction or `/clear`, so it speaks once per session — and says when a whole-repository security scan in `<PREFIX>-review/references/scanners.yaml` is past its cadence — so a due scan reaches you every time a session opens, not only when someone thinks to run `/whats-up`. The due rule is `graph.py scans-due`'s, never restated here. It also starts the advisory watch's refresh, detached, when its record is over a day old, and adds the watch's line when it names a critical — so a critical published overnight reaches you when the session opens, while a project with only non-critical advisories hears about them in `/whats-up` and before each task, not at every start. It prints the same line to you (`systemMessage`) and to the model (`additionalContext`), never blocks or waits on the network, and is silent when nothing is due and nothing is critical, when `python3` or the graph script is missing, or when the project has no `scanners.yaml`.
+Fires on `SessionStart` for `startup|resume` — not after a compaction or `/clear`, so it speaks once per session. It starts the advisory watch's refresh, detached, when its record is over a day old, and prints the watch's line when it names a critical — so a critical published overnight reaches you when the session opens, while a project with only non-critical advisories hears about them in `/whats-up` and before each task, not at every start. It prints the same line to you (`systemMessage`) and to the model (`additionalContext`), never blocks or waits on the network, and is silent when nothing is critical or the project has no `watch.py`.
 
 ```bash
 #!/bin/bash
-# SessionStart hook — names every security scan past its cadence (/audit --scan runs them) and a critical advisory.
+# SessionStart hook — starts the advisory watch's refresh and names a critical advisory.
 ROOT="${CLAUDE_PROJECT_DIR:-.}"
-DUE=$(cd "$ROOT" && python3 .claude/graph/graph.py scans-due --json 2>/dev/null \
-  | jq -r '.due[] | .name + (if .last_run then " (last run " + .last_run + ")" else " (never run)" end)' 2>/dev/null \
-  | paste -sd ',' - | sed 's/,/, /g')
 WATCH="$ROOT/.claude/skills/<PREFIX>-review/scripts/watch.py"
-CRIT=""
-if [ -f "$WATCH" ]; then
-  (cd "$ROOT" && python3 "$WATCH" refresh --if-older --background >/dev/null 2>&1)
-  CRIT=$(cd "$ROOT" && python3 "$WATCH" open --line 2>/dev/null | grep ' critical (')
-fi
-[ -z "$DUE" ] && [ -z "$CRIT" ] && exit 0
-MSG=$( { [ -n "$DUE" ] && echo "Security scan due: $DUE — run /audit --scan"; [ -n "$CRIT" ] && echo "$CRIT"; } | paste -sd '|' - | sed 's/|/ · /')
+[ -f "$WATCH" ] || exit 0
+(cd "$ROOT" && python3 "$WATCH" refresh --if-older --background >/dev/null 2>&1)
+MSG=$(cd "$ROOT" && python3 "$WATCH" open --line 2>/dev/null | grep ' critical (')
+[ -z "$MSG" ] && exit 0
 jq -n --arg m "$MSG" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}}'
 exit 0
 ```

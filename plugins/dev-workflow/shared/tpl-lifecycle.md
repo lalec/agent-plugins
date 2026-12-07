@@ -262,7 +262,7 @@ If you cannot fill in **Evidence** with a fresh citation from this session, the 
 ````markdown
 # Security Review
 
-Tools find, the model decides. The security slots in `scanners.yaml` — secrets, code, dependencies, infrastructure, image, live site — detect; no model reviews the code for flaws inside the workflow; `scripts/scan.py` runs the ones a moment calls for in parallel, reads their output, and keeps only findings no `vex.yaml` statement or `scan-baseline.txt` line already covers. This file is what the model does with those: read each one, decide it, and answer the one question no tool asks. `security-gate.sh` runs the slots again at a push or prod deploy when no run covers it, so a slot is never skipped by forgetting it.
+Tools find, the model decides. The security slots in `scanners.yaml` — secrets, code, dependencies, infrastructure, image, live site — detect; no AI security review runs inside the workflow; `scripts/scan.py` runs the ones a moment calls for in parallel, reads their output, and keeps only findings no `vex.yaml` statement or `scan-baseline.txt` line already covers. This file is what the model does with those: read each one, decide it, and answer the one question no tool asks. `security-gate.sh` runs the slots again at a push or prod deploy when no run covers it, so a slot is never skipped by forgetting it.
 
 ## Principle — recon → verify, evidence over artifact
 
@@ -284,7 +284,7 @@ Every finding `scan.py` prints as `NEW` gets one VEX statement in `vex.yaml`, ke
 |---|---|---|
 | `affected` | exploitable here | the path `<untrusted source> → <file:line> → <vulnerable API>`, an action, and a CWE id. For a code finding (the code slot) the action names the `custom-tests.yaml` verification the fix adds to replay the attack |
 | `not_affected` | not exploitable here, or not what the tool thinks it is | one justification from the five below |
-| `fixed` | remediated | the commit — and the tool no longer reports it; `fixed` but still found holds. A code finding (the code slot) also names in `check:` the `custom-tests.yaml` verification that replays the attack and shows it no longer lands, and counts as fixed only once that verification's last recorded outcome is `pass` — it re-runs whenever its files change, so a fix that breaks again fails a test, not only a scanner that may never have seen the flaw |
+| `fixed` | remediated | the commit — and the tool no longer reports it; `fixed` but still found holds. A code finding (the code slot) also names in `check:` the `custom-tests.yaml` verification that replays the attack and shows it no longer lands, and counts as fixed only once that verification's last recorded outcome is `pass` at the fix commit or later — it re-runs whenever its files change, so a fix that breaks again fails a test, not only a scanner that may never have seen the flaw |
 | `under_investigation` | seen, not yet decided | nothing — this is the untriaged state |
 
 The five justifications **are** the triage questions, in cost order. First "no" wins:
@@ -362,7 +362,7 @@ statements:
     action: '<what to do about it>'      # REQUIRED on affected
     cwe: CWE-<n>                         # REQUIRED on affected
     addressed: <roadmap **Id:**>         # set once an affected one is filed
-    check: <custom-tests.yaml name>      # REQUIRED on fixed for a code finding — replays the attack; its last outcome must be pass
+    check: <custom-tests.yaml name>      # REQUIRED on fixed for a code finding — replays the attack; must last pass at this commit or later
     commit: <sha7>                       # REQUIRED, every status — the code commit this status
                                          #   was decided against; on under_investigation, the one
                                          #   it was first seen at. Without it the statement is

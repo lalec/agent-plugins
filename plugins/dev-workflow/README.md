@@ -54,8 +54,8 @@ Rules that hold throughout:
 - A scanner that fails leaves the code unassessed, never clean.
 - **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files, a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
 - The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself.
-- A fixed flaw keeps a test that replays the attack, and counts as fixed only once that test has passed, so it can't quietly come back.
-- No AI reads your code for flaws inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
+- A fixed flaw keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
+- No AI security review runs inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
 - A WAF or rate limit lowers a finding's priority, never closes it.
 - An unattended run may change only versions in a dependency file, and only for an `/audit` upgrade item.
 - Known limit: a push spelt through `sh -c`, `env` or a full path to `git` is not gated.

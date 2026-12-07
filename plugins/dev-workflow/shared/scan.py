@@ -474,8 +474,9 @@ REPLAYABLE = ("code/",)  # slots whose finding is an attack on our own code
 def unproven_fixes(base: str) -> list[str]:
     """Code findings marked `fixed` in this range whose `check:` — the custom-tests.yaml verification
     that replays the attack — is missing, or whose last recorded outcome (`last:`, written only by the
-    test skill's recorder) is not a pass. A named test that never ran, or failed, is a claim; the fix
-    counts when the replay was seen to pass. It re-runs whenever its files change, so a fix that breaks
+    test skill's recorder) is not a pass at the statement's `commit:` or later. A named test that never
+    ran, failed, or last passed before the fix existed is a claim; the fix counts when the replay was
+    seen to pass against it. It re-runs whenever its files change, so a fix that breaks
     again fails a test, not only a scanner that may never have seen the flaw. A removed secret, a
     dependency or an infrastructure setting is proven fixed by its slot no longer finding it."""
     before = decisions(base)
@@ -484,15 +485,19 @@ def unproven_fixes(base: str) -> list[str]:
     if not new:
         return []
     G = graph()
-    last = {t["name"]: (t.get("last") or {}).get("status") for t in G.parse_custom_tests(read(G.Sources(REPO).tests))}
+    last = {t["name"]: t.get("last") or {} for t in G.parse_custom_tests(read(G.Sources(REPO).tests))}
     out = []
     for s in new:
         c = s.get("check")
+        got = last.get(c, {})
         if c not in last:
             out.append(f"{s['id']} is marked fixed with no `check:` naming the custom-tests.yaml verification that replays the attack")
-        elif last[c] != "pass":
-            out.append(f"{s['id']} is marked fixed but its replay `{c}` " + (f"last recorded {last[c]}" if last[c] else "has never run")
+        elif got.get("status") != "pass":
+            out.append(f"{s['id']} is marked fixed but its replay `{c}` " + (f"last recorded {got['status']}" if got.get("status") else "has never run")
                        + " — run it with the test skill so its pass is recorded")
+        elif not ancestor(str(s.get("commit", "")), str(got.get("commit", ""))):
+            out.append(f"{s['id']} is marked fixed at {s.get('commit')} but its replay `{c}` last passed at {got.get('commit')}, "
+                       "not on the fix — run it again with the test skill")
     return out
 
 

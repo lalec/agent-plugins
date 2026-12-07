@@ -44,7 +44,7 @@ Security is checked at seven points, so a flaw is caught where it is cheapest to
 | When | What runs | What it stops |
 |---|---|---|
 | Every change | `myapp-qa` runs the scanners on the task's commits — gitleaks for secrets, Semgrep for code, osv-scanner for packages, Trivy for infrastructure — and decides each new finding: exploitable here, or not, with the reason | A leaked key or unsafe code reaching sign-off |
-| Every push and prod deploy | The security gate runs any scanner that hasn't read the unpushed commits, and Claude Code's `/security-review` reads the source changes | A push with an undecided or open finding, or a scanner that failed twice. It holds only on what the change brings in; older findings are backlog |
+| Every push and prod deploy | The security gate runs any scanner that hasn't read the unpushed commits, and Claude Code's `/security-review` reads the source changes | A push with an undecided or open finding, or a scanner that failed twice. It holds only on what the change brings in; older findings are backlog. What only you may accept, it asks you |
 | Daily, and after a dependency file changes | The advisory watch re-checks the whole dependency tree in the background, sending only package names and versions | A critical advisory published overnight going unseen — it is named before every task, in `/whats-up`, and first in `/pilot`'s list |
 | On demand | `/audit` decides the backlog: each finding is exploitable or not, and *not* needs one of five reasons | A long list with no priority. Fixes become upgrade items `/pilot` can run unattended |
 | Every 90 days | `/audit --scan` runs the whole-repository scans listed in `scanners.yaml` — the `claude-security` plugin by default | A flaw spread across files no single change touches. Each finding becomes a roadmap item |
@@ -53,6 +53,9 @@ Security is checked at seven points, so a flaw is caught where it is cheapest to
 
 Rules that hold throughout:
 - A scanner that fails leaves the code unassessed, never clean.
+- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files, a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
+- The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself. A security review counts only if the hook saw it run, and one that stays silent about text aimed at AI reviewers counts as not run.
+- A fixed flaw keeps a test that replays the attack, so it can't quietly come back.
 - A WAF or rate limit lowers a finding's priority, never closes it.
 - An unattended run may change only versions in a dependency file, and only for an `/audit` upgrade item.
 - Known limit: a push spelt through `sh -c`, `env` or a full path to `git` is not gated.
@@ -93,7 +96,7 @@ When a check needs a login or a key, the agent names the secret and where it goe
 /dev-workflow:upgrade
 ```
 
-Shows every fix the latest templates would apply, waits for your yes, then applies only those. It names any script of yours that reads something it would remove. `--yes` applies everything and lists what needs your judgement afterwards.
+Shows every fix the latest templates would apply, waits for your yes, then applies only those. It names any script of yours that reads something it would remove. `--yes` applies everything and lists what needs your judgement afterwards. The push that carries an upgrade asks you once, since it changes the security checks' own files.
 
 With several projects open in their own sessions, run `/dev-workflow:rollout` once instead. It upgrades each idle session in its iTerm tab and leaves a running `/pilot` alone. `--restart` also updates Claude Code and relaunches each session; `--dry-run` shows what it would do. macOS and iTerm2 only.
 
@@ -254,9 +257,9 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pre-handoff-check.sh` | Skill + Task/Agent | Handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part; any dispatch after a stop file or at the paid cap |
 | `paid-meter.sh` | Bash | A paid test once today's cap is reached or usage can't be read |
 | `close-out-gate.sh` | Bash | `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner and `/security-review` have read what ships and every new finding has a decision. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` works for a push only) |
+| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner and `/security-review` have read what ships and every new finding has a decision; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` works for a push only) |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
-| `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log |
+| `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log, and the commit each ran at, so a review can't be recorded without running |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |
 | `agent-mark.sh` | Subagent stop | Sends a pipeline agent back once to write its missing handoff |
 | `pilot-cleanup.sh` | Session end | Clears only this session's `/pilot` marker |

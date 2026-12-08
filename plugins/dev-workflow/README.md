@@ -24,7 +24,7 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 | `/code`, `/fix` | Run the full pipeline (dev → qa → pm) from one line, with one gate that states what done means and what will prove it. `--prod` ships after sign-off, `--no-push` stays local, `--regression full` runs the whole suite. |
 | `/pilot` | **The autonomous lane.** Give it a goal or roadmap ids; it works task after task unattended, within your Claude allowance and a weekly budget, and ends with one close-out. `--gates` puts your open decisions to you in one sitting. |
 | `/tweak` | The light lane for small rounds — pixel nudges, copy, hotfixes — verified inline, with one close-out at push time. |
-| `/audit` | Turns scanner output into decisions: each finding is exploitable here or not, with the reason. `--scan` runs the 90-day whole-repository scans. See [Security](#security). |
+| `/audit` | Turns scanner output into decisions: each finding is exploitable here or not, with the reason. See [Security](#security). |
 | `/revert` | `git revert` (never reset), scoped re-verification and a logged reversal. |
 | `/tidy` | Sorts leftover work — dirty tree, stashes, worktrees, stale branches — into commit, deliver, discard or ignore, after checking history for what each one is. |
 | `/design` | 2–3 HTML variants built on your app's existing patterns and words; the winner goes to `/code` *(if a design skill is present)*. |
@@ -39,23 +39,23 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 
 ## Security
 
-Security is checked at seven points, so a flaw is caught where it is cheapest to fix and nothing ships that a scanner and a reviewer haven't read.
+Security is checked at six points, so a flaw is caught where it is cheapest to fix and nothing ships that the scanners haven't read.
 
 | When | What runs | What it stops |
 |---|---|---|
 | Every change | `myapp-qa` runs the scanners on the task's commits — gitleaks for secrets, Semgrep for code, osv-scanner for packages, Trivy for infrastructure — and decides each new finding: exploitable here, or not, with the reason | A leaked key or unsafe code reaching sign-off |
-| Every push and prod deploy | The security gate runs any scanner that hasn't read the unpushed commits, and Claude Code's `/security-review` reads the source changes | A push with an undecided or open finding, or a scanner that failed twice. It holds only on what the change brings in; older findings are backlog. What only you may accept, it asks you |
+| Every push and prod deploy | The security gate runs any scanner that hasn't read the unpushed commits | A push with an undecided or open finding, or a scanner that failed twice. It holds only on what the change brings in; older findings are backlog. What only you may accept, it asks you |
 | Daily, and after a dependency file changes | The advisory watch re-checks the whole dependency tree in the background, sending only package names and versions | A critical advisory published overnight going unseen — it is named before every task, in `/whats-up`, and first in `/pilot`'s list |
 | On demand | `/audit` decides the backlog: each finding is exploitable or not, and *not* needs one of five reasons | A long list with no priority. Fixes become upgrade items `/pilot` can run unattended |
-| Every 90 days | `/audit --scan` runs the whole-repository scans listed in `scanners.yaml` — the `claude-security` plugin by default | A flaw spread across files no single change touches. Each finding becomes a roadmap item |
 | After a prod deploy | A passive scan of the live site | A misconfigured live site. Findings are filed; the deploy is not undone |
 | Always | Secrets are used by name through `srun`. Its guard blocks reading a `.env`, `~/.aws` or `~/.ssh`; its redactor masks anything shaped like a credential | A secret value reaching a transcript |
 
 Rules that hold throughout:
 - A scanner that fails leaves the code unassessed, never clean.
 - **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files, a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
-- The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself. A security review counts only if the hook saw it run, and one that stays silent about text aimed at AI reviewers counts as not run.
-- A fixed flaw keeps a test that replays the attack, so it can't quietly come back.
+- The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself.
+- A fixed flaw keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
+- No AI security review runs inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
 - A WAF or rate limit lowers a finding's priority, never closes it.
 - An unattended run may change only versions in a dependency file, and only for an `/audit` upgrade item.
 - Known limit: a push spelt through `sh -c`, `env` or a full path to `git` is not gated.
@@ -68,7 +68,6 @@ Rules that hold throughout:
 - A git repo, `jq`, and `python3` (**required** — the delivery graph needs it; stdlib only).
 - The [`srun`](../srun/README.md) plugin — installed with this one.
 - Security scanners — gitleaks, Semgrep, osv-scanner, Trivy, and ZAP for a live site *(optional, needs Docker)*. Install puts any missing ones on the machine for you. Any SARIF tool can fill a slot; one that sends code to a vendor is used only when you name it.
-- The `claude-security` plugin *(optional)* — the 90-day whole-repository scan.
 - [`agent-browser`](https://github.com/vercel-labs/agent-browser) — browser automation for E2E checks.
 - [`skill-creator`](https://github.com/anthropics/skills/tree/main/skills/skill-creator) — used to write and update skills.
 - [`ui-ux-pro-max`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) and [`visual-assets`](https://github.com/lalec/agent-skills/tree/main/visual-assets) — design and icons *(only with a design skill; any equivalent works — update the reference in `myapp-design/SKILL.md`)*.
@@ -154,13 +153,10 @@ Inline-verified, no subagents. The close-out runs once at the end; the `close-ou
 ### Decide which vulnerabilities matter
 ```
 /audit
-/audit --scan
 ```
 `/audit` tells you which findings an attacker can reach. Each gets one status, and `not exploitable` must name why: not shipped, not in the build, never called, not reachable by attacker input, or behind a control that can't be turned off. It takes each package whole, a few at a time, and saves each batch, so a run cut short keeps what it decided; `--max-packages 5` bounds it. Anything not reached is counted as undecided, never as clean. A container backend is scanned as its image, so the base image's packages count. Answers are kept until the package version moves.
 
 An advisory with a published fix becomes an upgrade item `/pilot` can run; once a check stops finding it, it stops counting. Zero means nothing unjudged or unfiled; a flaw with no upstream fix is shown as its own count. A check that failed, or is over three days old, says so rather than reading as zero.
-
-`--scan` runs the whole-repository scans in `scanners.yaml` once each is 90 days old. It asks the cost once before spending; an unattended run never starts it. Results from a scan you ran by hand are filed first. Critical, high and medium findings become one roadmap item each; low ones share one.
 
 ### Roll something back
 ```
@@ -257,16 +253,16 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pre-handoff-check.sh` | Skill + Task/Agent | Handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part; any dispatch after a stop file or at the paid cap |
 | `paid-meter.sh` | Bash | A paid test once today's cap is reached or usage can't be read |
 | `close-out-gate.sh` | Bash | `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner and `/security-review` have read what ships and every new finding has a decision; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
+| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every fixed flaw's replay test has passed; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
-| `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log, and the commit each ran at, so a review can't be recorded without running |
+| `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |
 | `agent-mark.sh` | Subagent stop | Sends a pipeline agent back once to write its missing handoff |
 | `pilot-cleanup.sh` | Session end | Clears only this session's `/pilot` marker |
 | `precompact-handover.sh` | Before compaction | Holds compaction inside a `/pilot` task until its handover is written; otherwise writes a fallback handover |
 | `pilot-continue.sh` | Turn end, after a compaction | Sends a stalled `/pilot` run on to its next step once, and points it back at its handover after a compaction |
 | `limit-mark.sh` | API limit error | Records the moment the usage limit hit, so the next `/pilot` resumes the run |
-| `scan-due.sh` | Session start | Never blocks — names a due security scan or a critical advisory, and starts the day's advisory check |
+| `scan-due.sh` | Session start | Never blocks — names a critical advisory, and starts the day's advisory check |
 | srun `guard.py` | Bash, Read, Grep | Printing a `.env`, anything under `~/.aws` or `~/.ssh`, a password-manager entry or the environment; `grep -c` and `.env.example` stay allowed |
 | srun `redact.py` | Any tool (post) | Never blocks — masks anything shaped like a credential (`sk-…`, `ghp_…`, AWS keys, JWTs) |
 

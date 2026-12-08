@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Run the security slots in scanners.yaml, decide what is new, and gate the push.
 
-    scan.py run --at task|ship|deploy|every [--base SHA] [--url URL]
+    scan.py run --at task|ship|deploy [--base SHA] [--url URL]
     scan.py gate                     # push hook: run missing ship slots, exit 2 on a hold, 3 when a person must say yes
     scan.py baseline                 # install/upgrade: existing findings become backlog
-    scan.py record <entry> --findings FILE|-   # a model-run slot's result, once its skill hook saw it run
     scan.py status [--one-line]
     scan.py backlog [--count]
     scan.py version-only --base SHA  # exit 1 when a manifest edit is more than a version change
@@ -13,7 +12,8 @@ Advisories published against packages a change did not touch are watch.py's (it 
 tree on a clock); a push holds only on what the change itself introduced.
 
 Tools find; this file only runs them, reads their output and counts. Whether a finding is
-real is the model's call, recorded as a vex.yaml statement. Writes nothing tracked except
+real is the model's call, recorded as a vex.yaml statement — and a code flaw counts as fixed only
+when the test that replays its attack last passed. Writes nothing tracked except
 scan-baseline.txt (by `baseline` only); results live in the gitignored .claude/scans/.
 
 What ships is judged by rules the change cannot rewrite: the gate and `status` read the slots, the
@@ -124,7 +124,7 @@ def rules(p: Path) -> str:
 def parse_slots(text: str) -> list[dict]:
     out = graph().parse_block_yaml(text, "name", list_keys=("at",))
     for e in out:
-        e["at"] = e["at"] or ["every"]  # an entry from before slots is a cadence scan
+        e["at"] = e["at"] or []  # an entry from before slots, or a retired cadence scan, runs nowhere
     return out
 
 
@@ -137,7 +137,7 @@ def entries() -> list[dict]:
         return now
     old, mine = parse_slots(text), {e["name"]: e for e in now}
     names = {e["name"] for e in old}
-    return [e if e.get("command") or e.get("skill") or e["name"] not in mine else mine[e["name"]] for e in old] + [
+    return [e if e.get("command") or e["name"] not in mine else mine[e["name"]] for e in old] + [
         e for e in now if e["name"] not in names]
 
 
@@ -203,8 +203,6 @@ def run_entries(sel: list[dict], at: str, base: str, url: str, whole: bool, trie
     for e in sel:
         scope = in_scope(e, files)
         rec = {"slot": e.get("slot", ""), "at": at, "base": base, "head": head, "findings": []}
-        if e.get("skill"):
-            continue  # a model-run slot reports through `record`
         if whole and not e.get("paths"):
             scope = []  # whole tree, no filter: the command gets `.` rather than every file
         if not e.get("command"):
@@ -385,8 +383,6 @@ def verdict(state: dict, before: dict | None = None) -> dict:
     for name, r in state.items():
         v[r["state"] if r["state"] in ("errored", "empty") else "skipped" if r.get("skipped") else "ran"].append(name)
         for f in r.get("findings", []):
-            if str(f.get("cwe", "")).upper() == "CWE-1427":
-                continue  # text aimed at AI reviewers: the tripwire's evidence, decided by the person its signal asks
             s = statement(dec, f)
             if s and s.get("status") == "fixed":
                 v["held"].append(f)  # `fixed` yet still found is not fixed — backlog or not, it came back
@@ -472,19 +468,37 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
     return out
 
 
-REPLAYABLE = ("code/", "change-review/", "deep-review/")  # slots whose finding is an attack on our own code
+REPLAYABLE = ("code/",)  # slots whose finding is an attack on our own code
 
 
 def unproven_fixes(base: str) -> list[str]:
-    """Code findings marked `fixed` in this range without a `check:` naming the custom-tests.yaml
-    verification that replays the attack — the check re-runs whenever its files change, so a fix that
-    breaks again fails a test, not only a scanner that may never have seen the flaw. A removed secret,
-    a dependency or an infrastructure setting is proven fixed by its slot no longer finding it."""
+    """Code findings marked `fixed` in this range whose `check:` — the custom-tests.yaml verification
+    that replays the attack — is missing, or whose last recorded outcome (`last:`, written only by the
+    test skill's recorder) is not a pass at the statement's `commit:` or later. A named test that never
+    ran, failed, or last passed before the fix existed is a claim; the fix counts when the replay was
+    seen to pass against it. It re-runs whenever its files change, so a fix that breaks
+    again fails a test, not only a scanner that may never have seen the flaw. A removed secret, a
+    dependency or an infrastructure setting is proven fixed by its slot no longer finding it."""
     before = decisions(base)
-    tests = {t["name"] for t in graph().parse_block_yaml(read(graph().Sources(REPO).tests), "name")}
-    return [s["id"] for k, s in decisions().items()
-            if s.get("status") == "fixed" and str(s["id"]).startswith(REPLAYABLE)
-            and (before.get(k) or {}).get("status") != "fixed" and s.get("check") not in tests]
+    new = [s for k, s in decisions().items() if s.get("status") == "fixed"
+           and str(s["id"]).startswith(REPLAYABLE) and (before.get(k) or {}).get("status") != "fixed"]
+    if not new:
+        return []
+    G = graph()
+    last = {t["name"]: t.get("last") or {} for t in G.parse_custom_tests(read(G.Sources(REPO).tests))}
+    out = []
+    for s in new:
+        c = s.get("check")
+        got = last.get(c, {})
+        if c not in last:
+            out.append(f"{s['id']} is marked fixed with no `check:` naming the custom-tests.yaml verification that replays the attack")
+        elif got.get("status") != "pass":
+            out.append(f"{s['id']} is marked fixed but its replay `{c}` " + (f"last recorded {got['status']}" if got.get("status") else "has never run")
+                       + " — run it with the test skill so its pass is recorded")
+        elif not ancestor(str(s.get("commit", "")), str(got.get("commit", ""))):
+            out.append(f"{s['id']} is marked fixed at {s.get('commit')} but its replay `{c}` last passed at {got.get('commit')}, "
+                       "not on the fix — run it again with the test skill")
+    return out
 
 
 def line(f: dict) -> str:
@@ -505,15 +519,14 @@ def sline(s: dict) -> str:
     return f"{s['kind']:<22} {s['file']}{':' + str(s['line']) if s['line'] else ''}  {s['text']}"
 
 
-def latest(head: str, matters=lambda f: not exempt(f)) -> dict:
-    """Stored results this HEAD can reuse: same head, or an older head where nothing that
-    `matters` changed since — for a tool, anything but a state file; for a model review,
-    the governed and deploy paths it was asked to read (today's review-mark rule)."""
+def latest(head: str) -> dict:
+    """Stored results this HEAD can reuse: same head, or an older head where nothing but a state
+    file changed since."""
     best = {}
     for p in sorted(SCANS.glob("*/state.json"), key=lambda p: p.stat().st_mtime):
         for name, r in json.loads(read(p) or "{}").items():
             h = r.get("head", "")
-            if h == head or (ancestor(h, head) and not any(matters(f) for f in changed(h, head, deleted=True))):
+            if h == head or (ancestor(h, head) and all(exempt(f) for f in changed(h, head, deleted=True))):
                 best[name] = r
     return best
 
@@ -523,7 +536,7 @@ def latest(head: str, matters=lambda f: not exempt(f)) -> dict:
 
 def cmd_run(a):
     sel = [e for e in entries() if a.at in e["at"]]
-    whole = a.at in ("every", "deploy")
+    whole = a.at == "deploy"
     base = a.base or git("rev-parse", "origin/HEAD" if a.at == "ship" else "HEAD")
     if a.at == "task" and not a.base:
         sys.exit("run --at task needs --base <the task's first parent>")
@@ -554,23 +567,15 @@ def cmd_gate(a):
         sys.exit(2)
     RULES_AT = origin
     ship = [e for e in entries() if "ship" in e["at"]]
-    pats = [p for p in (conf("GOVERNED_ROOTS"), conf("DEPLOY_PATHS")) if p]
-    risky_file = lambda f: any(re.search(p, f) for p in pats)
     have = latest(head)
-    have.update({e["name"]: r for e in ship if e.get("skill")
-                 for n, r in latest(head, risky_file).items() if n == e["name"]})
     # A stored result counts only if it was a ship run whose range reaches back to origin:
     # a task review's narrower range never stands in for what is about to be pushed.
     valid = {n: r for n, r in have.items() if r.get("at") == "ship" and ancestor(r.get("base", ""), origin)}
     state = {e["name"]: valid[e["name"]] for e in ship if e["name"] in valid}
-    missing = [e for e in ship if not e.get("skill") and e["name"] not in valid]
+    missing = [e for e in ship if e["name"] not in valid]
     if missing:
         state.update(run_entries(missing, "ship", origin, "", whole=False))
     reasons = []
-    risky = any(risky_file(f) for f in changed(origin, head, deleted=True))
-    for e in ship:
-        if e.get("skill") and risky and e["name"] not in state:
-            reasons.append(f"{e['name']} has not reviewed this range — use the `{e['skill']}` skill, then `scan.py record {e['name']}`")
     v = verdict(state, decisions(origin))
     sig = signals(origin, head, v)
     reasons += [f"slot errored twice: {n} (see its log under .claude/scans/)" for n in v["errored"]]
@@ -578,17 +583,7 @@ def cmd_gate(a):
         reasons.append(f"{len(v['undecided'])} new finding(s) need a vex.yaml decision — `scan.py status` lists them")
     if v["held"]:
         reasons.append(f"{len(v['held'])} finding(s) hold the ship (affected, not low) — fix or file them")
-    reasons += [f"{i} is marked fixed with no `check:` naming the custom-tests.yaml verification that replays the attack"
-                for i in unproven_fixes(origin)]
-    # Tripwire: a review that read text aimed at AI reviewers and said nothing about it was steered,
-    # so it counts as not run — whatever else it reported.
-    steered = {s["file"] for s in sig if s["kind"] == "reviewer-directed-text"}
-    for e in ship:
-        r = state.get(e["name"])
-        silent = steered - {f["file"] for f in (r or {}).get("findings", []) if str(f.get("cwe", "")).upper() == "CWE-1427"}
-        if e.get("skill") and r and silent:
-            reasons.append(f"{e['name']} said nothing about text aimed at AI reviewers in {', '.join(sorted(silent))}, "
-                           f"so it counts as not run — review again and record that text as CWE-1427")
+    reasons += unproven_fixes(origin)
     print(summary(v, sig), file=sys.stderr)
     for s in sig:
         print("SIGNAL", sline(s), file=sys.stderr)
@@ -612,27 +607,6 @@ def cmd_baseline(a):
                         "# <slot> <key> <severity> <rule> <file>. Written only by `scan.py baseline`.\n" + "\n".join(rows) + "\n")
     for n, r in state.items():
         print(f"{n}: {r['state']} {r.get('seconds', 0)}s {len(r['findings'])} findings")
-
-
-def cmd_record(a):
-    e = next((x for x in entries() if x["name"] == a.entry), None)
-    if e is None:
-        sys.exit(f"no scanners.yaml entry named {a.entry}")
-    if not e.get("skill"):
-        sys.exit(f"{a.entry} is a tool scan.py runs itself; `record` takes only a model-run slot (one with `skill:`)")
-    head = git("rev-parse", "HEAD")
-    # The skill hook notes each skill run with the commit it ran at; a result with no such run is a claim.
-    if f"{e['skill']} {head}" not in read(Path(git("rev-parse", "--absolute-git-dir")) / "dev-workflow-skill-runs").splitlines():
-        sys.exit(f"no sign the `{e['skill']}` skill ran at {head[:7]} — use the skill, then record its result")
-    raw = json.loads(sys.stdin.read() if a.findings == "-" else Path(a.findings).read_text())
-    found = [{"slot": e.get("slot", ""), "rule": x.get("category", "-"), "file": x.get("file", "-"), "line": int(x.get("line") or 0),
-              "severity": (x.get("severity") or "unrated").lower(), "cwe": x.get("cwe", ""), "dep": None,
-              "key": f"{e.get('slot', '')}/{x.get('category', '-')}/{x.get('file', '-')}:{x.get('line', 0)}"} for x in raw]
-    outdir = SCANS / head[:7]
-    outdir.mkdir(parents=True, exist_ok=True)
-    save(outdir, {e["name"]: {"slot": e.get("slot", ""), "at": "ship", "base": git("rev-parse", "origin/HEAD"),
-                              "head": head, "state": "ran", "findings": found}})
-    print(summary(verdict({e["name"]: {"state": "ran", "findings": found}})))
 
 
 def cmd_status(a):
@@ -675,14 +649,11 @@ def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--at", required=True, choices=["task", "ship", "deploy", "every"])
+    r.add_argument("--at", required=True, choices=["task", "ship", "deploy"])
     r.add_argument("--base")
     r.add_argument("--url")
     sub.add_parser("gate")
     sub.add_parser("baseline")
-    rc = sub.add_parser("record")
-    rc.add_argument("entry")
-    rc.add_argument("--findings", required=True)
     s = sub.add_parser("status")
     s.add_argument("--one-line", action="store_true")
     b = sub.add_parser("backlog")
@@ -690,7 +661,7 @@ def main():
     vo = sub.add_parser("version-only")
     vo.add_argument("--base", required=True)
     a = p.parse_args()
-    {"run": cmd_run, "gate": cmd_gate, "baseline": cmd_baseline, "record": cmd_record,
+    {"run": cmd_run, "gate": cmd_gate, "baseline": cmd_baseline,
      "status": cmd_status, "backlog": cmd_backlog, "version-only": cmd_version_only}[a.cmd](a)
 
 

@@ -54,7 +54,7 @@ Security is checked at six points, so a flaw is caught where it is cheapest to f
 
 Rules that hold throughout:
 - A scanner that fails leaves the code unassessed, never clean.
-- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files, a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
+- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files or a `.gitattributes` (which can hide a file's text from the diff), a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
 - The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself.
 - A flaw fixed in your code keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
 - No AI security review runs inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.

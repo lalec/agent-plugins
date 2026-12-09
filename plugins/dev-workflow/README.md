@@ -4,6 +4,8 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 
 > Agent and skill names are prefixed with a name you choose during setup. Examples below use `myapp`.
 >
+> Workflow terms (close-out, lane, slot, UAT…) are explained under [Terms](#terms).
+>
 > **Claude Code only.**
 
 ---
@@ -52,26 +54,32 @@ Security is checked at six points, so a flaw is caught where it is cheapest to f
 
 Rules that hold throughout:
 - A scanner that fails leaves the code unassessed, never clean.
-- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files, a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
+- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files or a `.gitattributes` (which can hide a file's text from the diff), a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
 - The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself.
-- A fixed flaw keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
+- A flaw fixed in your code keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
 - No AI security review runs inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
 - A WAF or rate limit lowers a finding's priority, never closes it.
 - An unattended run may change only versions in a dependency file, and only for an `/audit` upgrade item.
-- Known limit: a push spelt through `sh -c`, `env` or a full path to `git` is not gated.
+- Known limit: the gate catches `git push`, `git -C <dir> push` and `srun … git push`; a push spelt through `sh -c`, `env` or a full path to `git` is not gated.
 
 ---
 
 ## Prerequisites
 
-- Claude Code (`claude`), installed and signed in. Its `/code-review` runs at the effort you last set (`/code-review high` sets it for later runs).
-- A git repo, `jq`, and `python3` (**required** — the delivery graph needs it; stdlib only).
+**Required**
+- Claude Code (`claude`), installed and signed in.
+- A git repo, `jq`, and `python3` — the delivery graph needs it; standard library only.
 - The [`srun`](../srun/README.md) plugin — installed with this one.
+
+**Recommended**
 - Security scanners — gitleaks, Semgrep, osv-scanner, Trivy, and ZAP for a live site *(optional, needs Docker)*. Install puts any missing ones on the machine for you. Any SARIF tool can fill a slot; one that sends code to a vendor is used only when you name it.
-- [`agent-browser`](https://github.com/vercel-labs/agent-browser) — browser automation for E2E checks.
-- [`skill-creator`](https://github.com/anthropics/skills/tree/main/skills/skill-creator) — used to write and update skills.
+- [`agent-browser`](https://github.com/vercel-labs/agent-browser) — browser automation for E2E checks. Install warns if it's missing.
+- [`skill-creator`](https://github.com/anthropics/skills/tree/main/skills/skill-creator) — used to write and update skills. Install warns if it's missing.
 - [`ui-ux-pro-max`](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) and [`visual-assets`](https://github.com/lalec/agent-skills/tree/main/visual-assets) — design and icons *(only with a design skill; any equivalent works — update the reference in `myapp-design/SKILL.md`)*.
-- Optional: `autoContinueAtUsageLimit` for attended sessions, and `PILOT_NOTIFY_URL` (a Discord or Slack webhook) to receive run reports.
+**Optional**
+- `autoContinueAtUsageLimit` for attended sessions, and `PILOT_NOTIFY_URL` (a Discord or Slack webhook) to receive run reports.
+
+QA's code review runs at the `/code-review` effort you last set; `/code-review high` sets it for later runs.
 
 ---
 
@@ -119,7 +127,13 @@ Runs `myapp-debug` → `myapp-dev` → `myapp-qa` → `myapp-pm`.
 ```
 /pilot <goal — e.g. all open roadmap items, or improve an area until criteria pass>
 ```
-It splits the goal into tasks, asks one gate up front (or none, when you typed the item ids), then works unattended. A decision a task needs is taken the way the run would recommend and reported, so one word overturns it; anything that can't be undone, spends beyond its grant or reaches real people is parked for you. Push and prod deploy happen once, at the close-out; a push carrying something only you may accept waits for you under Open. It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task. `--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
+It splits the goal into tasks, asks one gate up front (or none, when you typed the item ids), then works unattended:
+- A decision a task needs is taken the way the run would recommend, and reported, so one word overturns it.
+- Anything that can't be undone, spends beyond its grant or reaches real people is parked for you.
+- Push and prod deploy happen once, at the close-out. A push carrying something only you may accept waits for you under Open.
+- It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task.
+
+`--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
 
 Any command that declares how work reaches it becomes a lane `/pilot` can route to. A lane that spends credits runs against a budget you grant at the gate. A plan across repos runs each repo's half in its own session (`/pilot --items other-repo:umbrella-id`), and the sessions message each other when one side finishes what the other waits on.
 
@@ -140,9 +154,16 @@ Re-measures each open decision first: ones the evidence has killed close themsel
 
 Paths in `UNATTENDED_DENY` (deploy and auth by default) are never touched unattended, except version changes from an `/audit` upgrade item. Everything is held at UAT until you've seen it. Use a fixed interval: a self-paced loop has nothing to wake it after the usage limit refuses a turn.
 
-To run toward a goal instead of a timer, use Claude Code's `/goal`: `/goal all high-priority roadmap items done or parked — each turn run /pilot --max-tasks 1 --unattended; stop when the report says runnable rows left: 0 or budget spent`. Every report ends with `runnable rows left:` and `budget:` lines for it to read.
+To run toward a goal instead of a timer, use Claude Code's `/goal`:
+```
+/goal <your condition, e.g. all high-priority roadmap items done or parked> — each turn run /pilot --max-tasks 1 --unattended; stop when the report says runnable rows left: 0 or budget spent
+```
+Every report ends with `runnable rows left:` and `budget:` lines for it to read.
 
-A run holds the Mac awake while the session is open. To check in, run `/whats-up`, then `/pilot --gates`. For a schedule that survives a closed terminal, use the Desktop app: **Routines → New routine → Local**, this folder, `/pilot --max-tasks 1`, hourly; a bare `/loop 30m` reads `.claude/loop.md`. Agents run on Sonnet by default; an item `/blueprint` marked *hard*, or `--agents session`, runs on your session's model.
+- A run holds the Mac awake while the session is open.
+- To check in, run `/whats-up`, then `/pilot --gates`.
+- For a schedule that survives a closed terminal, use the Desktop app: **Routines → New routine → Local**, this folder, `/pilot --max-tasks 1`, hourly. A bare `/loop 30m` reads `.claude/loop.md`.
+- Agents run on Sonnet by default; an item `/blueprint` marked *hard*, or `--agents session`, runs on your session's model.
 
 ### Iterate on something small
 ```
@@ -154,7 +175,12 @@ Inline-verified, no subagents. The close-out runs once at the end; the `close-ou
 ```
 /audit
 ```
-`/audit` tells you which findings an attacker can reach. Each gets one status, and `not exploitable` must name why: not shipped, not in the build, never called, not reachable by attacker input, or behind a control that can't be turned off. It takes each package whole, a few at a time, and saves each batch, so a run cut short keeps what it decided; `--max-packages 5` bounds it. Anything not reached is counted as undecided, never as clean. A container backend is scanned as its image, so the base image's packages count. Answers are kept until the package version moves.
+`/audit` tells you which findings an attacker can reach.
+- Each finding gets one status, and `not exploitable` must name why: not shipped, not in the build, never called, not reachable by attacker input, or behind a control that can't be turned off.
+- It takes each package whole, a few at a time, and saves each batch, so a run cut short keeps what it decided; `--max-packages 5` bounds it.
+- Anything not reached is counted as undecided, never as clean.
+- A container backend is scanned as its image, so the base image's packages count.
+- Answers are kept until the package version moves.
 
 An advisory with a published fix becomes an upgrade item `/pilot` can run; once a check stops finding it, it stops counting. Zero means nothing unjudged or unfiled; a flaw with no upstream fix is shown as its own count. A check that failed, or is over three days old, says so rather than reading as zero.
 
@@ -179,9 +205,21 @@ Checks history before judging each leftover — a file whose replacement already
 ### Pick up where you left off
 ```
 /whats-up
-/whats-up consent
+/whats-up <feature or path>
 ```
-Reads every store that outlives a session — roadmap, unproven checks, unpushed commits, waiting decisions, the working tree — and says whether you're *blocked on a decision*, *carrying more than you're finishing*, or *clear*. Half-finished work gets its own row with how long it's been idle. A decision is put to you only if you can make it today. It ends with three commands to paste: *Next*, *All* (one `/pilot` mission), *Loop all*. A word after it filters to one feature or path. It changes nothing. Mid-session, use `/handover` then `/proceed` instead.
+Reads every store that outlives a session — roadmap, unproven checks, unpushed commits, waiting decisions, the working tree — and changes nothing.
+- It says whether you're *blocked on a decision*, *carrying more than you're finishing*, or *clear*.
+- Half-finished work gets its own row with how long it's been idle.
+- A decision is put to you only if you can make it today.
+- It ends with three commands to paste: *Next*, *All* (one `/pilot` mission), *Loop all*.
+- A word after it filters to one feature or path.
+
+### Continue in a fresh session
+```
+/handover
+/proceed
+```
+`/handover` saves what a fresh session needs to carry on — the goal, commits made, the working tree, what's verified and still open, and how to resume — to `.claude/handovers/`. In the new session, `/proceed` reads it and first checks what changed since; if a lot did, it asks before resuming. Use it mid-session; `/whats-up` is for starting cold.
 
 ### Work the roadmap
 ```
@@ -195,7 +233,12 @@ Ranks open items — milestone first, then started work, priority and dependency
 /blueprint <goal that spans several tasks>
 /blueprint <roadmap id that is only a name>
 ```
-Plans on the strongest model, so the cheaper agents building it don't have to guess. It writes one umbrella item with the decisions made, plus child items each sized for one run — lane, dependencies, model, where it lands, what *done* means, and checks with expected values. Each value is tried against the code before it's written down. Decisions that are yours come to you once. Its only write is the roadmap; *Write and run* starts `/pilot --items <umbrella> --no-push` at once, or run `/code <first item>` to sit in on the first one. If the gate times out, `/blueprint <its id>` resumes it.
+Plans on the strongest model, so the cheaper agents building it don't have to guess.
+- It writes one umbrella item with the decisions made, plus child items each sized for one run — lane, dependencies, model, where it lands, what *done* means, and checks with expected values.
+- Each value is tried against the code before it's written down.
+- Decisions that are yours come to you once.
+- Its only write is the roadmap. *Write and run* starts `/pilot --items <umbrella> --no-push` at once, or run `/code <first item>` to sit in on the first one.
+- If the gate times out, `/blueprint <its id>` resumes it.
 
 A migration also gets: how old and new coexist, the cutover order, a last item that walks a real user journey across the change, and a cleanup item with a trigger. A plan across repos keeps its umbrella in one repo and its steps in each repo's roadmap, linked as `other-repo:item-id`. It's `/blueprint` because Claude Code's `/plan` is plan mode. It runs on Fable; change its frontmatter if your account doesn't have it.
 
@@ -211,7 +254,7 @@ Close-out for changes made outside `/code`/`/fix`: runs `myapp-log`, `myapp-docs
 
 You describe the outcome; the workflow derives the checks from one sentence of *done* and re-runs them against the live stack whenever they're relevant.
 
-| | |
+| Question | Answer |
 |---|---|
 | **Who writes them** | The agents, from the stated outcome. You correct them at the gate. |
 | **How they run** | Endpoint and datastore checks run in batches with short timeouts. A browser check is recorded on its first walk and replayed after; the agent still judges the screenshot. |
@@ -244,16 +287,16 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 
 ## How the hooks enforce correctness
 
-| Hook | Fires on | Blocks if |
+| Hook | Fires on | What it does |
 |---|---|---|
-| `skill-guard.sh` | Edit / Write | Editing an owned path without its skill loaded |
-| `path-coverage-check.sh` | Write | A new file in a governed root with no owner |
-| `dependency-guard.sh` | Bash | `pnpm add` / `pip install` without `myapp-skill` loaded |
-| `package-edit-guard.sh` | Edit | Adding packages to `package.json` directly without `myapp-skill` |
-| `pre-handoff-check.sh` | Skill + Task/Agent | Handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part; any dispatch after a stop file or at the paid cap |
-| `paid-meter.sh` | Bash | A paid test once today's cap is reached or usage can't be read |
-| `close-out-gate.sh` | Bash | `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every fixed flaw's replay test has passed; asks you about anything only you may accept. A crash or timeout blocks. An unusual push command is checked rather than missed (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
+| `skill-guard.sh` | Edit / Write | Blocks editing an owned path without its skill loaded |
+| `path-coverage-check.sh` | Write | Blocks a new file in a governed root with no owner |
+| `dependency-guard.sh` | Bash | Blocks `pnpm add`, `npm install`, `yarn add` or `pip install` without `myapp-skill` loaded |
+| `package-edit-guard.sh` | Edit | Blocks adding packages to `package.json` directly without `myapp-skill` |
+| `pre-handoff-check.sh` | Skill + Task/Agent | Blocks handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part, and any dispatch after a stop file or at the paid cap |
+| `paid-meter.sh` | Bash | Blocks a paid test once today's cap is reached or usage can't be read |
+| `close-out-gate.sh` | Bash | Blocks `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
+| `security-gate.sh` | Bash + Skill | Blocks `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every flaw fixed in code has a passing replay test; asks you about anything only you may accept. A crash or timeout blocks. Catches `git -C <dir> push` and `srun … git push` too (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
 | `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |
@@ -263,7 +306,7 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pilot-continue.sh` | Turn end, after a compaction | Sends a stalled `/pilot` run on to its next step once, and points it back at its handover after a compaction |
 | `limit-mark.sh` | API limit error | Records the moment the usage limit hit, so the next `/pilot` resumes the run |
 | `scan-due.sh` | Session start | Never blocks — names a critical advisory, and starts the day's advisory check |
-| srun `guard.py` | Bash, Read, Grep | Printing a `.env`, anything under `~/.aws` or `~/.ssh`, a password-manager entry or the environment; `grep -c` and `.env.example` stay allowed |
+| srun `guard.py` | Bash, Read, Grep | Blocks printing a `.env`, anything under `~/.aws` or `~/.ssh`, a password-manager entry or the environment; `grep -c` and `.env.example` stay allowed |
 | srun `redact.py` | Any tool (post) | Never blocks — masks anything shaped like a credential (`sk-…`, `ghp_…`, AWS keys, JWTs) |
 
 All path → skill ownership lives in `.claude/hooks/governed-paths.conf`; hooks pick up edits automatically.
@@ -272,19 +315,14 @@ All path → skill ownership lives in `.claude/hooks/governed-paths.conf`; hooks
 
 ## Verify the install
 
-```bash
-# 1. Skill gate — should block
-# Edit a file in an owned path (e.g. src/) without loading its domain skill
-# Expected: "Skill gate: ... is owned by myapp-backend — invoke it first"
+The hooks watch Claude's tool calls, not your own terminal, so ask Claude to do each step in a fresh session. Each one should be blocked:
 
-# 2. Dependency gate — should block
-pnpm add some-package
-# Expected: "Dependency gate: ... invoke myapp-skill first"
-
-# 3. Pre-handoff gate — should block
-# Make a change without committing, then invoke myapp-qa
-# Expected: "Pre-handoff gate: uncommitted changes detected"
-```
+1. **Skill gate.** Ask Claude to edit a file under an owned path (e.g. `src/`) before loading its domain skill.
+   - Expected: `Skill gate: ... is owned by myapp-backend — invoke it first`
+2. **Dependency gate.** Ask Claude to add any package with your package manager (`pnpm add`, `npm install`, `yarn add` or `pip install`).
+   - Expected: `Dependency gate: ... invoke myapp-skill first`
+3. **Pre-handoff gate.** Leave a change uncommitted, then ask Claude to invoke `myapp-qa`.
+   - Expected: `Pre-handoff gate: uncommitted changes detected`
 
 ---
 
@@ -296,3 +334,19 @@ pnpm add some-package
 | Change path → skill ownership | Edit `.claude/hooks/governed-paths.conf` |
 | Add a reference file to a skill | Invoke the domain skill — it manages its own `references/` |
 | Update `docs/workflow.md` | Invoke `myapp-docs` |
+
+---
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| **Close-out** | The end of a run: it writes the delivery log, refreshes the docs and the roadmap, pushes unless you held it, and reports back. |
+| **Delivery log** | `docs/project-log.md` — one entry per delivered change, with what was verified and which skills ran. |
+| **Governed root, owned path** | Both live in `.claude/hooks/governed-paths.conf`. A governed root is a top-level source directory every file of which must have an owner. An owned path is one mapped to a domain skill; editing it needs that skill loaded. |
+| **Lane** | A route work can take: the full pipeline (`/code`, `/fix`), the light lane (`/tweak`), or any command that declares how work reaches it. |
+| **Open** | The block in every report that lists what needs you now. See [What you get back](#what-you-get-back). |
+| **Points** | The weekly budget's unit: percentage points of your 7-day Claude usage allowance. |
+| **Slot** | One kind of security check — secrets, code, packages, infrastructure, image, live site — listed in `scanners.yaml` and filled by a tool. |
+| **UAT** | User acceptance testing: you look at the result yourself before it counts as accepted. |
+| **Umbrella item** | The parent roadmap item `/blueprint` writes. It holds the decisions; its child items are the tasks. |

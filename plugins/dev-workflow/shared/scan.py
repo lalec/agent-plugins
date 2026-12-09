@@ -43,7 +43,9 @@ BASE_TIMEOUT = 100  # the base scan's one try: head's two plus this still fit, a
 
 
 def git(*args, cwd=None) -> str:
-    r = subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True)
+    """Paths come back unquoted (core.quotepath off), and bytes that are not UTF-8 never crash a read."""
+    r = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd or ROOT, capture_output=True,
+                       text=True, errors="replace")
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
@@ -166,7 +168,7 @@ def changed(base: str, head: str = "HEAD", deleted: bool = False) -> list[str]:
     """Files a tool can scan; with `deleted`, every file the range touched, since removing a
     governed file needs a review and makes a stored result stale just as editing one does."""
     filt = "AMRD" if deleted else "AMR"
-    return [f for f in git("diff", "--name-only", f"--diff-filter={filt}", f"{base}..{head}").splitlines() if f]
+    return [f for f in git("diff", "-z", "--name-only", f"--diff-filter={filt}", f"{base}..{head}").split("\0") if f]
 
 
 def in_scope(e: dict, files: list[str]) -> list[str]:
@@ -406,13 +408,31 @@ def verdict(state: dict, before: dict | None = None) -> dict:
     return v
 
 
+def diff_path(name: str) -> str:
+    """A diff header's path: git still C-quotes one holding a quote, a backslash or a control
+    character, and ends one holding a space with a tab."""
+    name = name.rstrip("\t")
+    if name.startswith('"') and name.endswith('"'):
+        name = re.sub(rb"\\([0-7]{3}|.)", lambda m: bytes([int(m.group(1), 8)]) if len(m.group(1)) == 3
+                      else {b"n": b"\n", b"t": b"\t"}.get(m.group(1), m.group(1)),
+                      name[1:-1].encode("utf-8", "surrogateescape")).decode("utf-8", "replace")
+    return name[2:] if name.startswith("b/") else ""
+
+
 def added(base: str, head: str) -> list[tuple[str, int, str]]:
-    """(file, line, text) of every line the range added."""
-    out, f, n = [], "", 0
-    for ln in git("diff", "-U0", "--no-color", "--no-ext-diff", f"{base}..{head}").splitlines():
-        if ln.startswith("+++ "):
-            f = ln[6:] if ln.startswith("+++ b/") else ""
+    """(file, line, text) of every line the range added. `--text` reads a file git treats as binary
+    too, so text hidden in one, or in a file .gitattributes marks binary, is still seen."""
+    out, f, n, hdr = [], "", 0, False
+    # Split on newlines only (splitlines also breaks on form feeds and the like, cutting an added line
+    # in two), and read `+++ ` only in a file's header, so an added line `++ x` cannot pose as one.
+    for ln in git("diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+                  f"{base}..{head}").split("\n"):
+        if ln.startswith("diff --git "):
+            f, hdr = "", True
+        elif hdr and ln.startswith("+++ "):
+            f = diff_path(ln[4:])
         elif ln.startswith("@@"):
+            hdr = False
             m = re.search(r"\+(\d+)", ln)
             n = int(m.group(1)) if m else 0
         elif ln.startswith("+") and f:
@@ -454,7 +474,8 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
         if f == rel(CONF):  # ownership rows change all the time; only its security settings are a control
             moved = conf_moved(base, head)
             out += [sig("control-file-changed", f, 0, f"changes {', '.join(moved)}")] if moved else []
-        elif any(c and (f == c or (c.endswith("/") and f.startswith(c))) for c in fixed) or (ctl and re.search(ctl, f)):
+        elif (any(c and (f == c or (c.endswith("/") and f.startswith(c))) for c in fixed) or (ctl and re.search(ctl, f))
+              or Path(f).name == ".gitattributes"):  # can mark a file binary or filtered, hiding what it adds
             out.append(sig("control-file-changed", f, 0, "decides what the security checks do"))
     for f, n, text in added(base, head):
         if f.startswith(".claude/"):

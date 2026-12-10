@@ -26,7 +26,7 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 | `/code`, `/fix` | Run the full pipeline (dev → qa → pm) from one line, with one gate that states what done means and what will prove it. `--prod` ships after sign-off, `--no-push` stays local, `--regression full` runs the whole suite. |
 | `/pilot` | **The autonomous lane.** Give it a goal or roadmap ids; it works task after task unattended, within your Claude allowance and a weekly budget, and ends with one close-out. `--gates` puts your open decisions to you in one sitting. |
 | `/tweak` | The light lane for small rounds — pixel nudges, copy, hotfixes — verified inline, with one close-out at push time. |
-| `/audit` | Turns scanner output into decisions: each finding is exploitable here or not, with the reason. See [Security](#security). |
+| `/audit` | Turns scanner output into decisions: each finding is exploitable here or not, with the reason. See [Decide which vulnerabilities matter](#decide-which-vulnerabilities-matter). |
 | `/revert` | `git revert` (never reset), scoped re-verification and a logged reversal. |
 | `/tidy` | Sorts leftover work — dirty tree, stashes, worktrees, stale branches — into commit, deliver, discard or ignore, after checking history for what each one is. |
 | `/design` | 2–3 HTML variants built on your app's existing patterns and words; the winner goes to `/code` *(if a design skill is present)*. |
@@ -41,26 +41,56 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 
 ## Security
 
-Security is checked at six points, so a flaw is caught where it is cheapest to fix and nothing ships that the scanners haven't read.
+Security runs inside the workflow, while you build, not as a review at the end:
+- **Your own code.** The scanners check each task's changes for flaws such as injection, cross-site scripting or a committed secret, and an exploitable one is sent back to the dev agent to fix in the same task, so it is fixed before it ships, while the change is still open and cheapest to fix.
+- **Your dependencies.** A change to a dependency file is checked against published vulnerabilities, and the dependency watch re-checks the whole tree daily in the background, so a package flagged after you added it is not missed. A critical advisory is named before your next task, and `/audit` turns an advisory with a fixed version into an upgrade `/pilot` can run.
+- **More findings than anyone can read.** A scanner reports every match, whether or not an attacker can reach it in your app. The QA agent triages each new finding — exploitable here, or not, with the reason — so you spend time only on what can be reached.
 
-| When | What runs | What it stops |
+**How it stays out of your way**
+- **Early.** The scanners run inside the QA agent's review of each task, before anything is pushed.
+- **Cheap and fast.** The scanners run locally and in parallel, take seconds, and spend no model tokens. The dependency watch runs in the background.
+- **Gated.** A push or prod deploy waits until every scanner has read what ships and every new finding has a decision. A PR is opened from a pushed branch, so it has passed the gate first.
+- **Prioritised.** Only findings a change introduces can block its push; older findings wait in a backlog that `/audit` ranks by risk — what an attacker can reach, and how directly.
+
+**How a change gets through**
+
+```mermaid
+flowchart TD
+    A(["1 · A task changes code"]) --> B["2 · Scanners run<br/>during QA review"]
+    B --> C["3 · The QA agent triages<br/>each new finding"]
+    C -- "exploitable" --> F["Fixed by the dev agent<br/>in the same task"]
+    F -. "scanned again" .-> B
+    C -- "none, or not exploitable" --> D{"4 · Push:<br/>security gate"}
+    D -- "something unresolved" --> H["Push blocked:<br/>the gate names what is missing"]
+    H -. "resolved, push again" .-> D
+    D -- "needs your approval" --> Q["Asks you"]
+    Q -- "approved" --> S(["5 · PR / Deploy"])
+    D -- "clean" --> S
+```
+
+A blocked push lists each reason: a finding with no decision, an exploitable one still open, a scanner that failed, or a fix not yet verified. Resolve them and push again. After the push, a PR or a deploy is your call.
+
+**What it looks for.** A scanner runs only when a change touches the files it reads. Each one is a default you can replace: any tool that writes SARIF can take its place in `scanners.yaml`. A tool that uploads your code to a vendor is used only if you add it yourself. Swapping a scanner changes the security setup, so the push carrying that change needs your approval.
+
+| Looks for | Default tool | When |
 |---|---|---|
-| Every change | `myapp-qa` runs the scanners on the task's commits — gitleaks for secrets, Semgrep for code, osv-scanner for packages, Trivy for infrastructure — and decides each new finding: exploitable here, or not, with the reason | A leaked key or unsafe code reaching sign-off |
-| Every push and prod deploy | The security gate runs any scanner that hasn't read the unpushed commits | A push with an undecided or open finding, or a scanner that failed twice. It holds only on what the change brings in; older findings are backlog. What only you may accept, it asks you |
-| Daily, and after a dependency file changes | The advisory watch re-checks the whole dependency tree in the background, sending only package names and versions | A critical advisory published overnight going unseen — it is named before every task, in `/whats-up`, and first in `/pilot`'s list |
-| On demand | `/audit` decides the backlog: each finding is exploitable or not, and *not* needs one of five reasons | A long list with no priority. Fixes become upgrade items `/pilot` can run unattended |
-| After a prod deploy | A passive scan of the live site | A misconfigured live site. Findings are filed; the deploy is not undone |
-| Always | Secrets are used by name through `srun`. Its guard blocks reading a `.env`, `~/.aws` or `~/.ssh`; its redactor masks anything shaped like a credential | A secret value reaching a transcript |
+| Secrets committed to git | gitleaks | Each task and push |
+| Weaknesses in your code, such as injection or cross-site scripting | Semgrep | Each task and push |
+| Known flaws in your dependencies | osv-scanner, then the dependency watch | Each task and push; the whole tree daily, sending only package names and versions |
+| Misconfigured infrastructure — Terraform, CloudFormation, Kubernetes, Helm, Dockerfiles | Trivy | Each task and push |
+| A misconfigured live site | ZAP passive scan | After a prod deploy. Findings are filed; the deploy is not rolled back |
 
-Rules that hold throughout:
-- A scanner that fails leaves the code unassessed, never clean.
-- **The run that wrote the code can't clear its own findings.** The push asks you — in a question Claude Code shows you, which the agent can't answer — when it carries a change to the checks' own files or a `.gitattributes` (which can hide a file's text from the diff), a new suppression comment, text aimed at AI reviewers, or a finding the same run called not exploitable. Inside a `/pilot` run it is held and listed under Open instead.
-- The gate judges a push by the rules already pushed, so a change can't switch off a scanner or bury its findings in the backlog for itself.
-- A flaw fixed in your code keeps a test that replays the attack, and counts as fixed only once that test has passed against the fix, so it can't quietly come back.
-- No AI security review runs inside the workflow, so a push never waits on one. For an AI review, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
-- A WAF or rate limit lowers a finding's priority, never closes it.
-- An unattended run may change only versions in a dependency file, and only for an `/audit` upgrade item.
-- Known limit: the gate catches `git push`, `git -C <dir> push` and `srun … git push`; a push spelt through `sh -c`, `env` or a full path to `git` is not gated.
+**What no scanner checks.** The QA agent also checks that:
+- a package the task added exists and isn't a look-alike name;
+- in an app that calls an LLM, the code validates any URL, command or file path the model picks before using it.
+
+Secret values are kept out of the transcript: the agent uses them by name through `srun`, which blocks reading them and masks anything shaped like a credential.
+
+**What you need to know**
+- A scanner that fails counts as not run, never as clean. If its retry also fails, the push is blocked.
+- **The agent can't approve its own work.** A push that changes or silences the security checks, or dismisses a finding it just introduced, needs your approval.
+- A fix to a code flaw is accepted only once a test that repeats the attack passes against it.
+- No agentic security review runs inside the workflow. To add one, run the `claude-security` plugin's GitHub Action on pull requests or on a schedule.
 
 ---
 

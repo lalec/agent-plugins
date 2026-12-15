@@ -26,6 +26,8 @@ Read **both** of these files at every run start:
 - `~/.claude/edr/lessons.md` — human-curated analyst judgment (FP patterns, near-miss heuristics). Treat as judgment bias — if a current anomaly matches a past FP pattern, weight that heavily.
 - `~/.claude/edr/changelog.md` — auto-generated record of collector graduations, manifest version bumps, and `pending_changes/` activity (last 30 days). **Do not edit changelog.md by hand.**
 
+Run `edr health`: past runs' outcomes, problem lines from the job log grouped with a count (`repeating: true` = still happening), and files waiting under `pending_changes/` with their age. In an interactive run, narrate each repeating problem and each waiting proposal in one line; the user decides on a proposal — a declined one is deleted, an accepted one is theirs to apply to the plugin's source.
+
 Read `~/.claude/edr/config.yaml` for `alert_floor`, `notify` (channel or `none`) and `schedule`. On a new host, or when a collector reports `unavailable`, run `edr doctor`: it prints the macOS version and which sources this Mac can provide.
 
 ### 2. Drain
@@ -134,6 +136,8 @@ With `notify.channel: discord` the nightly job posts the batch itself; interacti
 ### 7. Update lessons (when warranted)
 Append a dated 3–5 line entry to `~/.claude/edr/lessons.md` when you find a **new pattern worth remembering** (non-obvious benign explanation, near-miss heuristic). Lessons are read at the top of every run.
 
+Do the same for each `repeating` problem from `edr health` that no lesson covers yet: its cause, found by pivoting as you would on a finding, and what tells it apart next time. When the cause is in edr's own code or config, also draft the fix as in step 8 — a problem repeating across runs is the recurrence step 8 asks for. Headless: only after the batch file is written, and one problem per run — the budget is shared with the scan.
+
 ### 8. Self-authoring (only when truly novel)
 Propose new collectors / rules / feeds / patches under `~/.claude/edr/pending_changes/{collectors,triage,intel,patches}/` with a sibling rationale, never into the plugin tree; say so in chat. **Bias toward not proposing** — only when the same pattern recurs across runs, existing collectors clearly miss it, and you can describe a stable signature.
 
@@ -144,7 +148,8 @@ The nightly launchd job runs this with `bypassPermissions`; nobody is watching a
 1. **Never ask a question.** `AskUserQuestion` times out after 60 s with no answer and the run continues; a question is a wasted minute, not a gate.
 2. **Never run a `respond.py` primitive or `edr accept`.** Declare the `action` on the finding and stop. Approved actions run through `edr poll`, only after the user's reply.
 3. **The batch file is the whole output.** Write `state/alerts/{ts}.json` with `"headless": true`. Chat narration is discarded; keep it to the headline line.
-4. Step 2 still runs `edr poll` (it queues root actions instead of raising the dialog) — do not act on `unreviewed`; it is empty in headless mode by design.
+4. Learning writes only `lessons.md` and `pending_changes/`, and nothing there takes effect until the user applies it. Never edit the plugin, `config.yaml`, triage rules or the baseline to fix a problem you found.
+5. Step 2 still runs `edr poll` (it queues root actions instead of raising the dialog) — do not act on `unreviewed`; it is empty in headless mode by design.
 
 ## Procedure for `/edr:macos test {scenario|all}`
 

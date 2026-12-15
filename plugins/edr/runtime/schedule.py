@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 import alerts  # noqa: E402
 import coverage  # noqa: E402
+import health  # noqa: E402
 import launchd_job  # noqa: E402
 import ledger  # noqa: E402
 import notify  # noqa: E402
@@ -81,6 +82,11 @@ def run() -> int:
         warning = coverage.intel_warning()  # the batch post already shows list age
         if warning and not (ended == "ok" and findings):
             notify.post(warning)
+        try:
+            for line in health.warnings(start):
+                notify.post(line)
+        except Exception as e:  # never let a health line cost the run record
+            notify.log(f"health check failed: {type(e).__name__}: {e}")
 
     _append_run({"ts": time.strftime(alerts.TS_FORMAT, time.gmtime(start)), "ended": ended,
                  "reason": reason, "cost_usd": data.get("total_cost_usd"),

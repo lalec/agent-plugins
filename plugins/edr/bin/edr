@@ -70,6 +70,10 @@ case "$cmd" in
     exec python3 "$RUNTIME/coverage.py"
     ;;
 
+  health)
+    exec python3 "$RUNTIME/health.py"
+    ;;
+
   intel-lookup)
     exec python3 "$RUNTIME/intel/db.py" lookup "${@:2}"
     ;;
@@ -98,6 +102,7 @@ Usage:
   edr intel-sync [--force]     Refresh the IOC database from intel feeds (abuse.ch key: secrets/abusech.key);
                                feeds synced in the last 6h are skipped
   edr coverage                 What the last run checked, and how fresh the threat lists are
+  edr health                   Repeating errors, run outcomes and waiting proposals from past runs
   edr intel-lookup <type> <v>  Look up an ip | domain | hash_sha256 | mitre_id in the IOC database
   edr doctor                   macOS version, python/PyYAML, and which sources this host can provide
 

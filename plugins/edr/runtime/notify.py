@@ -23,6 +23,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 
 import paths  # noqa: E402
+import tls  # noqa: E402
 from collectors._base import read_json, write_json  # noqa: E402
 
 API = "https://discord.com/api/v10"
@@ -90,7 +91,7 @@ def _request(method: str, path: str, body: Any = None) -> Any:
     )
     for attempt in range(1, RETRIES + 1):
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=15, context=tls.context()) as resp:
                 raw = resp.read()
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:

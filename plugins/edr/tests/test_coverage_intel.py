@@ -30,7 +30,7 @@ def test_csv_rows_plain_header_and_format_change():
 
 
 def test_key_never_in_errors(monkeypatch):
-    def gone(req, timeout):
+    def gone(req, timeout, context=None):
         raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, None)
 
     monkeypatch.setattr(_http.urllib.request, "urlopen", gone)
@@ -38,7 +38,7 @@ def test_key_never_in_errors(monkeypatch):
         _http.get_bytes(f"https://x/{KEY}/full.csv.zip", secret=KEY)
     assert KEY not in str(e.value)
 
-    def down(req, timeout):
+    def down(req, timeout, context=None):
         raise urllib.error.URLError(f"failed for https://x/{KEY}/")
 
     monkeypatch.setattr(_http.urllib.request, "urlopen", down)

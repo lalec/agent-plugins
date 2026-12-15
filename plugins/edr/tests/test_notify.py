@@ -27,7 +27,7 @@ def test_post_retries_transient_then_succeeds(monkeypatch):
     _configured(monkeypatch)
     calls = {"n": 0}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, context=None):
         calls["n"] += 1
         if calls["n"] < 3:
             raise urllib.error.URLError("certificate verify failed")
@@ -41,7 +41,7 @@ def test_post_gives_up_and_logs(monkeypatch, tmp_path):
     _configured(monkeypatch)
     monkeypatch.setattr(notify.paths, "LAUNCHD_LOG", tmp_path / "l.log")
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, context=None):
         raise urllib.error.URLError("no route")
 
     monkeypatch.setattr(notify.urllib.request, "urlopen", fake_urlopen)
@@ -54,7 +54,7 @@ def test_http_error_is_not_retried(monkeypatch, tmp_path):
     monkeypatch.setattr(notify.paths, "LAUNCHD_LOG", tmp_path / "l.log")
     calls = {"n": 0}
 
-    def fake_urlopen(req, timeout):
+    def fake_urlopen(req, timeout, context=None):
         calls["n"] += 1
         raise urllib.error.HTTPError(req.full_url, 403, "forbidden", {}, None)
 

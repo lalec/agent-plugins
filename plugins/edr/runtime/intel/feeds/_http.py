@@ -17,6 +17,7 @@ import zipfile
 from typing import Any, Iterator
 
 import paths
+import tls
 
 TIMEOUT = 60
 RETRIES = 3
@@ -43,7 +44,7 @@ def get_bytes(url: str, secret: str | None = None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     for attempt in range(1, RETRIES + 1):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+            with urllib.request.urlopen(req, timeout=TIMEOUT, context=tls.context()) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
             raise FeedError(_redact(f"HTTP {e.code} {e.reason}", secret)) from None

@@ -37,6 +37,8 @@ NETWORK_SETTLE_SEC = 90  # a calendar job fires the second the Mac wakes; DNS an
 KEEP_RUNS = 14
 LIMIT_RE = re.compile(r"hit your (session|weekly|opus|sonnet)?\s*limit|usage limit reached", re.I)
 FAIL_SUBTYPES = {"error_max_budget_usd", "error_max_turns", "error_during_execution"}
+# Per-user install dirs of the claude CLI; the plist's PATH holds only system dirs.
+USER_CLAUDE_DIRS = ("~/.local/bin", "~/.claude/local")
 
 
 def cfg() -> dict[str, Any]:
@@ -115,7 +117,7 @@ def _intel_sync() -> None:
 
 def _scan(conf: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     """(ended, reason, result json) for one headless `claude -p /edr:macos headless`."""
-    claude = shutil.which("claude")
+    claude = find_claude()
     if not claude:
         return "incomplete", "claude not on PATH", {}
     cmd = [claude, "-p", "/edr:macos headless", "--model", conf["model"], "--output-format", "json",
@@ -141,6 +143,12 @@ def _scan(conf: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     if proc.returncode != 0 or data.get("is_error"):
         return "incomplete", f"claude exit {proc.returncode}: {proc.stderr.strip()[-200:]}", data
     return "ok", "", data
+
+
+def find_claude() -> str | None:
+    """`claude` on PATH, else in a per-user install dir launchd's PATH leaves out."""
+    extra = [os.path.expanduser(d) for d in USER_CLAUDE_DIRS]
+    return shutil.which("claude", path=os.pathsep.join([os.environ.get("PATH", ""), *extra]))
 
 
 def status() -> int:

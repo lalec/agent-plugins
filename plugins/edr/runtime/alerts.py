@@ -17,6 +17,10 @@ The header carries the analyst's verdict (`verdict: benign` per finding), not
 the floor severity: a batch of benign changes is green even when a triage
 floor made one of them critical. Findings already posted on earlier nights
 are listed under "Still open" with the night they first appeared.
+
+A nightly post shows only what needs the owner (`post_filter.to_show`).
+`shown` on the batch records what the post held; a channel reply can only act
+on those numbers.
 """
 from __future__ import annotations
 
@@ -77,11 +81,12 @@ def since(epoch: float) -> dict[str, Any] | None:
 
 
 def unreviewed() -> list[dict[str, Any]]:
-    """Batches with findings nobody has seen: never posted, never reviewed."""
+    """Batches with findings nobody has seen: never posted, never reviewed, not held on purpose."""
     out = []
     for ts in list_ts():
         batch = load(ts)
-        if batch and batch.get("findings") and not batch.get("posted") and not batch.get("reviewed"):
+        if batch and batch.get("findings") and not batch.get("posted") and not batch.get("reviewed") \
+                and batch.get("shown") != []:
             out.append(batch)
     return out
 
@@ -94,9 +99,17 @@ def numbers(batch: dict[str, Any]) -> set[int]:
     return {_n(f) for f in batch.get("findings") or [] if _n(f) is not None}
 
 
+def replyable(batch: dict[str, Any], source: str = "discord") -> set[int]:
+    """Numbers a reply may name: a channel reply only those its post showed."""
+    if source == "discord" and isinstance(batch.get("shown"), list):
+        return set(batch["shown"]) & numbers(batch)
+    return numbers(batch)
+
+
 def answered(batch: dict[str, Any]) -> bool:
     answers = batch.get("answers") or {}
-    return bool(numbers(batch)) and all(str(n) in answers for n in numbers(batch))
+    ns = replyable(batch)
+    return bool(ns) and all(str(n) in answers for n in ns)
 
 
 def parse_ts(ts: str) -> float:
@@ -110,13 +123,13 @@ def local_label(ts: str) -> str:
     return datetime.fromtimestamp(parse_ts(ts)).strftime("%a %H:%M")
 
 
-def render(batch: dict[str, Any]) -> str | None:
-    """Channel message for a batch; None when there is nothing to decide."""
+def render(batch: dict[str, Any], ns: set[int] | None = None, held: int = 0) -> str | None:
+    """Channel message for findings `ns` (default all); None when there is nothing to decide."""
     import coverage
-    findings = [f for f in batch.get("findings") or [] if _n(f) is not None]
+    findings = [f for f in batch.get("findings") or [] if _n(f) is not None and (ns is None or _n(f) in ns)]
     if not findings:
         return None
-    ok = benign(batch)
+    ok = benign(batch) & {_n(f) for f in findings}
     look = len(findings) - len(ok)
     yours = f"{len(ok)} look{'s' if len(ok) == 1 else ''} like yours"
     head = (f"🔴 edr · {local_label(batch['ts'])} · {look} need{'s' if look == 1 else ''} a look"
@@ -129,6 +142,8 @@ def render(batch: dict[str, Any]) -> str | None:
     if old:
         lines += ["Still open:"] + [_line(f, ok, since[_n(f)]) for f in old]
     lines += coverage.lines(batch["ts"])
+    if held:
+        lines.append(f"+{held} not repeated: told before or traced to your own Claude session · full list weekly")
     ns = sorted(_n(f) for f in findings)
     which = str(ns[0]) if len(ns) == 1 else f"{ns[0]}–{ns[-1]}"
     bulk = " · just 0 = ok all that look like yours" if len(ns) > 1 and ok else ""
@@ -171,10 +186,17 @@ def open_since(batch: dict[str, Any]) -> dict[int, str]:
     return since
 
 
-def post_batch(batch: dict[str, Any]) -> str | None:
-    """Render + post; records the message id on the batch and in notify state."""
+def post_batch(batch: dict[str, Any], remind: bool = False) -> str | None:
+    """Post what needs the owner; records `shown` and `explained` on the batch, the message id once sent."""
     import notify
-    text = render(batch)
+    import post_filter
+    try:
+        show, quiet = post_filter.to_show(batch, remind)
+    except Exception as e:  # a broken filter must never hide a finding
+        notify.log(f"post filter failed, showing all: {type(e).__name__}: {e}")
+        show, quiet = numbers(batch), {}
+    batch = mark(batch["ts"], shown=sorted(show), explained={str(n): p for n, p in quiet.items()}) or batch
+    text = render(batch, show, held=len(numbers(batch) - show))
     if text is None:
         return None
     mid = notify.post(text)

@@ -33,6 +33,7 @@ def codesign_verdict(path: str, cache: dict[str, dict[str, Any]] | None = None) 
           | 'signed-store' (App Store — leaf "Apple Mac OS Application Signing")
           | 'signed-developer' (Developer ID or other chain)
           | 'adhoc' | 'unsigned' | 'broken' | 'missing'
+          | 'unreadable' (macOS denied the look — not a signing verdict)
 
     Every valid chain ends at Apple Root CA, so only the *leaf* authority may
     decide "Apple-signed"; Firefox is not an Apple binary.
@@ -40,8 +41,11 @@ def codesign_verdict(path: str, cache: dict[str, dict[str, Any]] | None = None) 
     Optional cache keyed by (version, path, mtime, size) speeds up repeated lookups.
     """
     p = Path(path)
-    if not p.exists() or not p.is_file():
-        return {"status": "missing"}
+    try:
+        if not p.exists() or not p.is_file():
+            return {"status": "missing"}
+    except OSError:  # some pythons raise on a protected path; one such path must not cost the scan
+        return {"status": "unreadable"}
     try:
         st = p.stat()
         cache_key = f"v{VERDICT_VERSION}|{path}|{int(st.st_mtime)}|{st.st_size}"

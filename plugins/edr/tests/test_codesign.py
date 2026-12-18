@@ -47,3 +47,13 @@ def test_fold_writes_baseline_without_marker():
     b: dict = {}
     assert baseline_mod.fold(b, [a], {"processes": 4}, {"processes": ["sample_pid"]}) == 1
     assert b["processes@4::/usr/libexec/configd"]["attrs"] == {"exe": "/usr/libexec/configd", "codesign_status": "signed-apple"}
+
+
+def test_unreadable_path_does_not_raise(tmp_path, monkeypatch):
+    from pathlib import Path
+    from collectors import _util
+
+    def denied(self, *a, **k):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(Path, "exists", denied)
+    assert _util.codesign_verdict(str(tmp_path / "x")) == {"status": "unreadable"}

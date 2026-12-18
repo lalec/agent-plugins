@@ -74,6 +74,10 @@ case "$cmd" in
     exec python3 "$RUNTIME/health.py"
     ;;
 
+  explain)
+    exec python3 "$RUNTIME/explain.py" "${@:2}"
+    ;;
+
   intel-lookup)
     exec python3 "$RUNTIME/intel/db.py" lookup "${@:2}"
     ;;
@@ -103,6 +107,7 @@ Usage:
                                feeds synced in the last 6h are skipped
   edr coverage                 What the last run checked, and how fresh the threat lists are
   edr health                   Repeating errors, run outcomes and waiting proposals from past runs
+  edr explain <sig>            Proof that one of your own Claude sessions started a process or listener
   edr intel-lookup <type> <v>  Look up an ip | domain | hash_sha256 | mitre_id in the IOC database
   edr doctor                   macOS version, python/PyYAML, and which sources this host can provide
 

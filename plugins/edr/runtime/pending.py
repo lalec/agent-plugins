@@ -92,7 +92,8 @@ def _drain_discord(out: dict[str, Any]) -> None:
 
 def _handle(batch: dict[str, Any], text: str, source: str, msg_id: str | None,
             out: dict[str, Any]) -> None:
-    ops = parse(text, alerts.numbers(batch), alerts.benign(batch))
+    valid = alerts.replyable(batch, source)
+    ops = parse(text, valid, alerts.benign(batch) & valid)
     if ops is None:
         _ack(out, HINT, source)
         return
@@ -125,7 +126,7 @@ def _handle(batch: dict[str, Any], text: str, source: str, msg_id: str | None,
     if accepted:
         msgs.append(f"👌 {', '.join(map(str, accepted))} · accepted as normal")
     fresh = alerts.load(batch["ts"]) or batch
-    left = sorted(alerts.numbers(fresh) - {int(k) for k in fresh.get("answers") or {}})
+    left = sorted(alerts.replyable(fresh, source) - {int(k) for k in fresh.get("answers") or {}})
     if left and any(verb != "why" for verb, _ in ops):
         msgs.append(f"still open: {', '.join(map(str, left))}")
     out["acks"].extend(msgs)

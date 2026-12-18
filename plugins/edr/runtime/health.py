@@ -137,7 +137,8 @@ def _proposal_line() -> str | None:
     notify.save_state(health_proposals=now)
     if not rows:
         return None  # the user cleared them; nothing to say
-    return f"📝 edr · {len(rows)} proposed changes waiting, oldest {rows[0]['age_days']} days · review in /edr:macos"
+    count = len({r["path"].rsplit(".", 1)[0] for r in rows})  # a change and its rationale are one proposal
+    return f"📝 edr · {count} proposed changes waiting, oldest {rows[0]['age_days']} days · review in /edr:macos"
 
 
 if __name__ == "__main__":

@@ -75,5 +75,6 @@ def test_errors_with_their_own_post_are_left_out(log):
 def test_proposal_line_once_per_change(log):
     (paths.PENDING_DIR / "patches").mkdir(parents=True)
     (paths.PENDING_DIR / "patches" / "a.md").write_text("why")
+    (paths.PENDING_DIR / "patches" / "a.patch").write_text("diff")
     assert health.warnings(time.time()) == ["📝 edr · 1 proposed changes waiting, oldest 0 days · review in /edr:macos"]
     assert health.warnings(time.time()) == []

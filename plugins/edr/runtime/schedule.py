@@ -70,18 +70,19 @@ def run() -> int:
 
     posted = False
     if notify.configured():
+        shows_coverage = False  # a batch or heartbeat post carries the coverage lines
         if ended != "ok":
             posted = bool(notify.post(f"⚠️ edr · scan incomplete · {reason}"))
         elif findings:
-            posted = bool(alerts.post_batch(batch))
+            posted = shows_coverage = bool(alerts.post_batch(batch, remind=date.today().weekday() == 6))
             if posted:
                 pending.drain(wait=conf["reply_window"])
         elif _heartbeat_due():
-            posted = bool(notify.post("\n".join([f"🟢 edr · {_clean_streak() + 1} nights clean"]
-                                                + coverage.lines())))
-        warning = coverage.intel_warning()  # the batch post already shows list age
-        if warning and not (ended == "ok" and findings):
-            notify.post(warning)
+            posted = shows_coverage = bool(notify.post("\n".join(
+                [f"🟢 edr · {_clean_streak() + 1} nights clean"] + coverage.lines())))
+        for warning in (coverage.gap_warning(), coverage.intel_warning()):
+            if warning and not shows_coverage:  # a batch or heartbeat post already carries both
+                notify.post(warning)
         try:
             for line in health.warnings(start):
                 notify.post(line)
@@ -90,8 +91,8 @@ def run() -> int:
 
     _append_run({"ts": time.strftime(alerts.TS_FORMAT, time.gmtime(start)), "ended": ended,
                  "reason": reason, "cost_usd": data.get("total_cost_usd"),
-                 "turns": data.get("num_turns"), "findings": findings, "posted": posted,
-                 "seen": False})
+                 "turns": data.get("num_turns"), "findings": findings, "shown": _shown(batch),
+                 "posted": posted, "seen": False})
     summary = f"run end: {ended} {reason} findings={findings} posted={posted}".replace("  ", " ")
     notify.log(summary)
     if sys.stdout.isatty():
@@ -164,6 +165,11 @@ def status() -> int:
                       "queued_root_actions": len(ledger.queued()),
                       "recent_runs": _runs()[-3:]}, indent=2))
     return 0
+
+
+def _shown(batch: dict[str, Any] | None) -> int:
+    """How many findings tonight's post held."""
+    return len((alerts.load(batch["ts"]) or {}).get("shown") or []) if batch else 0
 
 
 def _runs() -> list[dict[str, Any]]:

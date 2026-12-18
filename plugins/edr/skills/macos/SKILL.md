@@ -54,7 +54,7 @@ Context kinds, never findings: `*_summary` (aggregates), `unavailable` (a source
 
 ### 5. Reason over each anomaly (NIST §3.2.4 Identification)
 
-For each non-suppressed anomaly, build an alert object:
+For each non-suppressed anomaly, build an alert object. An anomaly whose `sig` was in the previous batch with the same evidence: copy that finding's verdict, headline and narrative instead of investigating again — the budget is shared across the whole run.
 
 ```json
 {
@@ -73,6 +73,8 @@ For each non-suppressed anomaly, build an alert object:
 #### Pivot menu — when to enrich and how
 
 Collectors give you **starting points**, not conclusions. For anything not obviously benign, pivot; gather, look, decide what to look at next. Use parallel bash calls when enrichments are independent.
+
+For a process or listener, run `edr explain <sig>` first: it checks whether one of the owner's own Claude sessions started it (a running `claude` ancestor, or a session's tool call in the process's folder just before it started). A `proof` there is enough to call it `benign` unless something else in the evidence is wrong (an intel hit, a broad bind, an exe that does not match the session's work).
 
 | Anomaly kind | Likely pivot moves |
 |---|---|
@@ -131,7 +133,7 @@ Collectors give you **starting points**, not conclusions. For anything not obvio
 - `action` is the one thing you would do, as a `respond.py` primitive with its args (`kill_pid`, `launchctl_unload`, `quarantine_file`, `remove_path`, `ssh_revoke_key`), or `null` when the fix is the user's to make — then `fix` answers with `recommend`, so make it the exact change (`bind it to 127.0.0.1`). `ok` (accept as benign) and `skip` always apply.
 - Then narrate to chat: first line the risk verdict (`No sign of compromise` or `N need a look`), then `N anomalies — X critical, Y high, Z medium, K low (J suppressed)` or `Clean — no anomalies`; per finding the numbered line plus a short narrative; then the output of `edr coverage` (what was checked, threat-list freshness — say so plainly when a list is stale); end with the reply grammar the user can answer in chat — `<finding> <choice>` with `0 ok · 1 why · 2 fix · 3 skip` (a bare choice when there is one finding; a bare `0` accepts every `benign` finding). Apply their answer with `edr poll --reply "1 2" --batch {ts}`.
 
-With `notify.channel: discord` the nightly job posts the batch itself; interactive runs stay in chat.
+With `notify.channel: discord` the nightly job posts the batch itself, holding back what does not need the owner tonight: findings already posted in the last week, and `benign` ones `edr explain` proves (critical ones always post). Once a week the post lists everything open. Interactive runs stay in chat and show every finding.
 
 ### 7. Update lessons (when warranted)
 Append a dated 3–5 line entry to `~/.claude/edr/lessons.md` when you find a **new pattern worth remembering** (non-obvious benign explanation, near-miss heuristic). Lessons are read at the top of every run.

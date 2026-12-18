@@ -52,6 +52,17 @@ def stale(now: float | None = None) -> list[str]:
     return sorted(k for k, v in feeds().items() if now - float(v.get("last_ok") or 0) > STALE_AFTER)
 
 
+def gap_warning() -> str | None:
+    """A line to post when the set of collectors that could not run changed since the last call."""
+    import notify
+    cols = (run_row().get("collectors") or {}).items()
+    now = sorted(c.get("label") or name for name, c in cols if c.get("errors"))
+    if now == (notify.state().get("coverage_gaps") or []):
+        return None
+    notify.save_state(coverage_gaps=now)
+    return f"⚠️ edr · couldn't check: {', '.join(now)}" if now else "🟢 edr · every check runs again"
+
+
 def lines(ts: str | None = None) -> list[str]:
     row = run_row(ts)
     cols = (row.get("collectors") or {}).items()

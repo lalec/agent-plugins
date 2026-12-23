@@ -8,6 +8,7 @@
 #   Network access: Limited, "Allow package managers" checked, plus these allowed domains
 #     semgrep.dev      (Semgrep downloads its ruleset)
 #     api.osv.dev      (osv-scanner looks up advisories)
+#     api.deps.dev     (osv-scanner resolves indirect dependencies)
 #   Environment variables: AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/google-chrome
 #
 # Runs as root on Ubuntu x86_64, and has to finish within about five minutes to be cached. Always exits 0,

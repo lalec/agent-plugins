@@ -59,6 +59,9 @@ The single source of truth for path→skill ownership. Both `skill-guard.sh` and
 # COPY_PATHS: optional ERE of user-facing source (the Frontend category, when <PREFIX>-design exists).
 # ref-sync-check.sh warns when a commit adds an em dash on a non-comment line there. '' = skipped.
 #
+# CLOUD_SETUP: commands cloud-start.sh runs from the repo root, in order, to make a fresh clone ready for this
+#   project's checks in a cloud session. () = nothing to set up. Derived, never asked (§ How to generate).
+#
 # PAID_* — tests that spend money outside Claude (the app's own model calls, cloud runs). Read by
 # paid-meter.sh and pre-handoff-check.sh; derived, never asked (§ How to generate). How each was
 # derived goes in a comment above it.
@@ -75,6 +78,7 @@ DEPLOY_PATHS='<DEPLOY_PATHS>'
 REF_WATCH='<REF_WATCH>'
 DEPENDENCY_MANIFESTS='<DEPENDENCY_MANIFESTS>'
 COPY_PATHS='<COPY_PATHS>'
+CLOUD_SETUP=(<CLOUD_SETUP>)
 UNATTENDED_DENY='<UNATTENDED_DENY>'
 PAID_USAGE_CMD='<PAID_USAGE_CMD>'
 PAID_DAILY_CAP=(<PAID_DAILY_CAP>)
@@ -127,6 +131,7 @@ DEPLOY_PATHS='^(infra/|\.github/workflows/|scripts/deploy\.sh$|fly\.toml$)'
 REF_WATCH='^(api/routes/|api/models/|api/auth/)'
 DEPENDENCY_MANIFESTS='(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|requirements[^/]*\.txt|pyproject\.toml|uv\.lock)$'
 COPY_PATHS='^app/'
+CLOUD_SETUP=('npm ci')
 UNATTENDED_DENY='^(infra/|\.github/workflows/|scripts/deploy\.sh$|fly\.toml$|api/auth/)'
 PAID_USAGE_CMD='none'   # discovery: no test calls a paid service
 PAID_DAILY_CAP=()
@@ -161,6 +166,7 @@ For projects with no deploy mechanism (e.g. a static prototype), set `DEPLOY_PAT
 Rules:
 - `docs/project-log.md` is always `EXEMPT` (written by `<PREFIX>-log` without skill loading)
 - `UNATTENDED_DENY` is read by `/pilot` only (Step 2, the unattended skip); no hook enforces it, because the run that would violate it is the one deciding what to start, and a hook on `Edit` would fire inside the agent after the work had begun.
+- **`CLOUD_SETUP` is derived, never asked** — the commands a fresh Linux x86_64 clone needs before this project's test and lint commands pass. Read them from the CI workflow when there is one, since it already prepares such a machine, else from the setup docs and manifests: the package manager or runtime at the version the repo pins, then each package's lockfile install in the form that fails rather than re-resolves, with install scripts off where the project already turns them off. Each must be safe to run twice and need no answer, and each runs in a shell of its own: an `export`, a `cd` or an activated environment reaches neither the next command nor the session, so a pinned tool is installed where `PATH` already finds it. Never a deploy, a sign-in, a secret or a long-running service, and never a path that exists only on one machine. A project command that names such a path (an SDK location on one operating system) is reported as something that will not run in a cloud session.
 - **`PAID_*` are derived, never asked** — at install Phase 2 and by the upgrade item, attended or `--yes` alike. The project gives no number and types no flag; it can edit the result afterwards.
   - *Paid services and entry points:* read deploy-config, the infra code and the test scripts for every service the **test target** calls that bills per use (a hosted model, a metered cloud API, a deployed agent runtime), and every command that reaches one — test sets, live-walk scripts, direct invocations. Each becomes a `PAID_COMMANDS` ERE that matches **running** it — the interpreter or launcher and the script, `(^|[;&|] *)<launcher>[^;&|]* <script>` — never the bare script name, which also matches `git add`, `cat` and a commit message that mentions it, and would refuse dev's own commit. None found → `PAID_USAGE_CMD='none'` and the arrays empty.
   - *Full forms:* a paid set that runs many paid calls per invocation gets a `PAID_FULL_FORMS` entry — its command, and the option that narrows it to chosen cases as the sample marker. A set with no such option gets no entry; file a roadmap item to add one, since until then every run is a full run.
@@ -504,9 +510,9 @@ project_push() {
 
 ## § security-gate.sh
 
-Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
+Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) it also asks before a push to the default branch, a pull request merge or a workflow start: there a merge can be the deploy, and GitHub accepts all three from the session's own credentials. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
 
-Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"` and `"if": "Bash(srun *)"`, so the hook starts only for a command that may push — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
+Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"`, `"if": "Bash(srun *)"` and, for merges and workflow starts, `"if": "Bash(gh *)"`, so the hook starts only for a command that may push or merge — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
 
 ```bash
 #!/bin/bash
@@ -515,21 +521,7 @@ INPUT=$(cat) || exit 0
 CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
 SKILL=$(echo "$INPUT" | jq -r '.tool_input.skill // empty' 2>/dev/null)
 ARGS=$(echo "$INPUT" | jq -r '.tool_input.args // empty' 2>/dev/null)
-if [ -n "$CMD" ]; then
-  if ! . "$(dirname "$0")/push-match.sh" 2>/dev/null; then
-    echo "$CMD" | grep -qE "git( +-C +[^ ]+)* +push" || exit 0
-    echo "Push gate: .claude/hooks/push-match.sh is missing, so no push can be checked — restore it (git checkout -- .claude/hooks/push-match.sh) or re-run /dev-workflow:upgrade." >&2
-    exit 2
-  fi
-  project_push "$CMD" || exit 0
-  echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && OVERRIDE=1
-elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
-  echo "$ARGS" | grep -qiE "target[[:punct:][:space:]]*prod" || exit 0
-else
-  exit 0
-fi
 ROOT="${CLAUDE_PROJECT_DIR:-.}"
-[ -z "$(git -C "$ROOT" remote 2>/dev/null)" ] && exit 0   # nothing to push to
 SID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 # Only a person may accept a signal or the override: Claude Code asks the user, and the model cannot
 # answer. Inside a /pilot run of this session, or with nobody attending, hold instead.
@@ -539,14 +531,64 @@ person() {
     exit 0
   fi
   printf '%s\n' "$1" >&2
-  echo "Held for a person: report this as needing the user; the push asks them when they run it in their own session." >&2
+  echo "Held for a person: report this as needing the user; the same command asks them when it runs in their own session." >&2
   exit 2
 }
-[ -n "$OVERRIDE" ] && person "Emergency override: push without the security checks (CLOSEOUT_OVERRIDE=1) — allow only if you meant to."
+# merges_or_starts CMD: a `gh` command that merges a pull request or a branch, or starts a workflow.
+merges_or_starts() {
+  local gh='(^|[;&|({[:space:]])gh[[:space:]]+' cmd
+  cmd=$(printf '%s' "${1//\\$'\n'/ }" | tr '\n' ';')
+  echo "$cmd" | grep -qE "${gh}(pr[[:space:]]+merge|workflow[[:space:]]+run)([^A-Za-z0-9_-]|\$)" && return 0
+  echo "$cmd" | grep -oE "${gh}api[[:space:]][^;&|]*/(pulls/[^/[:space:]]+/merge|merges|dispatches)([^A-Za-z0-9_/-][^;&|]*|\$)" |
+    grep -qE "(-X|--method)[[:space:]=]*[\"']?(PUT|POST)|[[:space:]](-f|-F|--field|--raw-field|--input)"
+}
+# pushes_default CMD: the push updates the default branch: named as its destination, checked out now, or
+# switched to earlier in the same command (this hook runs before any of it).
+pushes_default() {
+  local def args refs
+  def=$(git -C "$ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}
+  args=$(printf '%s\n' "$1" | mask_quoted_push | grep -oE '(^|[[:space:]])push([[:space:]][^;&|]*|$)' | tr -d "\"'")
+  echo "$args" | grep -qE -- "--(all|mirror)|[[:space:]:+](refs/heads/)?(${def:-main|master})([[:space:])}]|\$)" && return 0
+  echo "$1" | grep -qE "git[[:space:]][^;&|]*(checkout|switch)[[:space:]]([^;&|]*[[:space:]])?(${def:-main|master})[[:space:]]*([;&|]|\$)" ||
+    git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qxE "${def:-main|master}" || return 1
+  refs=$(echo "$args" | tr -s '[:space:]' '\n' | grep -vE '^(-.*|push|)$' | tail -n +2)   # what follows the remote
+  [ -z "$refs" ] || echo "$refs" | grep -qxE '\+?HEAD'
+}
+NOTE=""
+if [ -n "$CMD" ]; then
+  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && merges_or_starts "$CMD" &&
+    NOTE="Cloud session: this merges on GitHub or starts a workflow, which can deploy. Allow only if you asked for it."
+  PUSH=""
+  if . "$(dirname "$0")/push-match.sh" 2>/dev/null; then
+    project_push "$CMD" && PUSH=1
+  elif echo "$CMD" | grep -qE "git( +-C +[^ ]+)* +push"; then
+    echo "Push gate: .claude/hooks/push-match.sh is missing, so no push can be checked — restore it (git checkout -- .claude/hooks/push-match.sh) or re-run /dev-workflow:upgrade." >&2
+    exit 2
+  fi
+  if [ -z "$PUSH" ]; then
+    [ -n "$NOTE" ] && person "$NOTE"
+    exit 0
+  fi
+  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && pushes_default "$CMD" &&
+    NOTE="${NOTE:+$NOTE
+}Cloud session: this pushes the default branch directly instead of through a pull request. Allow only if you asked for it."
+  echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && OVERRIDE=1
+elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
+  echo "$ARGS" | grep -qiE "target[[:punct:][:space:]]*prod" || exit 0
+else
+  exit 0
+fi
+[ -z "$(git -C "$ROOT" remote 2>/dev/null)" ] && exit 0   # nothing to push to
+[ -n "$OVERRIDE" ] && person "Emergency override: push without the security checks (CLOSEOUT_OVERRIDE=1) — allow only if you meant to.${NOTE:+
+$NOTE}"
 OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate 2>&1); RC=$?
-[ "$RC" -eq 0 ] && exit 0
+if [ "$RC" -eq 0 ]; then
+  [ -n "$NOTE" ] && person "$NOTE"
+  exit 0
+fi
 [ "$RC" -eq 3 ] && person "Security signals only you can accept — read each, then allow or refuse:
-$(printf '%s\n' "$OUT" | head -40)"
+$(printf '%s\n' "$OUT" | head -40)${NOTE:+
+$NOTE}"
 printf '%s\n' "$OUT" >&2
 echo "Fix what is listed, per <PREFIX>-review/references/security-review.md § Before ship.${CMD:+ Emergency override for a push only, which asks the user: CLOSEOUT_OVERRIDE=1 git push …}" >&2
 exit 2
@@ -645,7 +687,7 @@ exit 0
 
 ## § close-out-gate.sh
 
-Blocks `git push` while commits after the last delivery-log entry touch governed or deploy paths — the iterate lane's teeth: work and commit freely all day, but nothing leaves the machine without one batched close-out (`/tweak` exit, `/wrap`, or the pipeline's pm step, all of which commit a log entry). Emergency override: `CLOSEOUT_OVERRIDE=1 git push …`. It acts only on a push of this project (`push-match.sh`), so its `settings.json` entries carry the same three `if` filters as `security-gate.sh`.
+Blocks `git push` while commits after the last delivery-log entry touch governed or deploy paths — the iterate lane's teeth: work and commit freely all day, but nothing leaves the machine without one batched close-out (`/tweak` exit, `/wrap`, or the pipeline's pm step, all of which commit a log entry). Emergency override: `CLOSEOUT_OVERRIDE=1 git push …`. It acts only on a push of this project (`push-match.sh`), so its `settings.json` entries carry the three push `if` filters of `security-gate.sh`.
 
 ```bash
 #!/bin/bash
@@ -809,6 +851,47 @@ exit 0
 
 ---
 
+## § cloud-start.sh
+
+Fires on `SessionStart` for `startup|resume` and does nothing unless `CLAUDE_CODE_REMOTE` is `true`, which only a cloud session sets. A cloud session starts from a fresh, shallow clone with none of the project's packages, so the scan gate and the delivery graph read a truncated history and the first test run fails. The hook fetches the full history, sets `origin/HEAD`, and runs `CLOUD_SETUP` from `governed-paths.conf`. It runs before the first prompt, so nobody has to paste a setup message, and as a hook rather than a model's command, so `dependency-guard.sh` does not refuse a plain lockfile install. Setup runs again only when `CLOUD_SETUP` or a dependency manifest changed since it last passed. A recorder: it always exits 0, and names a step that failed to you and to the model. It also tells the model that a cloud run ends in a pull request, because work started without a command reads no skill first. Each step gets what is left of 570 seconds, so the hook reports a slow one before its own 600-second timeout cuts it off silently.
+
+```bash
+#!/bin/bash
+# SessionStart hook — makes a cloud session's clone ready to work. Does nothing on any other machine.
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || exit 0
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+source .claude/hooks/governed-paths.conf
+NL=$'\n'; FAILED=""
+# step CMD: run one command in the time left; on failure keep its last lines for the report.
+step() {
+  local left=$((570 - SECONDS)) out
+  if [ "$left" -le 0 ]; then FAILED="$FAILED${NL}not run, out of time: $1"; return 1; fi
+  out=$(timeout "$left" bash -c "$1" 2>&1 </dev/null) && return 0
+  FAILED="$FAILED${NL}failed: $1${NL}$(printf '%s\n' "$out" | tail -5)"
+  return 1
+}
+[ "$(git rev-parse --is-shallow-repository)" = "true" ] && step "git fetch --quiet --unshallow origin"
+git symbolic-ref -q refs/remotes/origin/HEAD >/dev/null || step "git remote set-head origin -a"
+
+STAMP="$(git rev-parse --absolute-git-dir)/cloud-start.done"
+WANT=$({
+  printf '%s\n' "${CLOUD_SETUP[@]}"
+  [ -n "$DEPENDENCY_MANIFESTS" ] && git ls-files | grep -E "$DEPENDENCY_MANIFESTS" | tr '\n' '\0' | xargs -0 -r sha256sum 2>/dev/null
+} | sha256sum)
+if [ "${#CLOUD_SETUP[@]}" -gt 0 ] && [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" ]; then
+  rm -f "$STAMP"; READY=1
+  for c in "${CLOUD_SETUP[@]}"; do step "$c" || READY=0; done
+  [ "$READY" = 1 ] && printf '%s\n' "$WANT" > "$STAMP"
+fi
+
+MSG="Cloud session: this run ends in a pull request, and deploys and merges nothing on its own (<PREFIX>-deploy, section Cloud session)."
+[ -n "$FAILED" ] && FAILED="Cloud setup is incomplete. Fix this before running any check:$FAILED" && MSG="$MSG$NL$FAILED"
+jq -n --arg m "$MSG" --arg f "$FAILED" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}} + (if $f == "" then {} else {systemMessage: $f} end)'
+exit 0
+```
+
+---
+
 ## § scan-due.sh
 
 Fires on `SessionStart` for `startup|resume` — not after a compaction or `/clear`, so it speaks once per session. It starts the advisory watch's refresh, detached, when its record is over a day old, and prints the watch's line when it names a critical — so a critical published overnight reaches you when the session opens, while a project with only non-critical advisories hears about them in `/whats-up` and before each task, not at every start. It prints the same line to you (`systemMessage`) and to the model (`additionalContext`), never blocks or waits on the network, and is silent when nothing is critical or the project has no `watch.py`.
@@ -949,7 +1032,7 @@ exit 0
 
 ## § settings.json
 
-Set `autoCompactWindow` to 450,000 tokens on a 1M-context session model, 90,000 on a 200K one (the installing session's own model decides) — how full a session may get before Claude Code compacts it, kept well under the 80% at which the gate lets a compaction through; inside a `/pilot` run, `precompact-handover.sh` then holds the compaction to the next task boundary — and wire all 17 hook scripts — 25 entries, since `skill-guard.sh` sits under both `Edit` and `Write`, `pre-handoff-check.sh` under both `Skill` and `Task|Agent`, `security-gate.sh` three times under `Bash` (one per push filter) and once under `Skill`, `close-out-gate.sh` three times under `Bash`, and `pilot-continue.sh` under both `Stop` and `SessionStart` (`compact`). If the file already exists, merge the `hooks` key without removing unrelated settings. Timeout unit: **seconds**. The `Task|Agent` matcher is what makes `pre-handoff-check.sh` fire when qa is spawned as a subagent — without it the gate never runs in the pipeline. The `SubagentStop` matcher names the four pipeline agents so a research fork or an Explore child never gets blocked for lacking a handoff block. The secrets hooks are not in this file: they ship with the srun plugin, so they guard projects without dev-workflow too.
+Set `autoCompactWindow` to 450,000 tokens on a 1M-context session model, 90,000 on a 200K one (the installing session's own model decides) — how full a session may get before Claude Code compacts it, kept well under the 80% at which the gate lets a compaction through; inside a `/pilot` run, `precompact-handover.sh` then holds the compaction to the next task boundary — and wire all 18 hook scripts — 27 entries, since `skill-guard.sh` sits under both `Edit` and `Write`, `pre-handoff-check.sh` under both `Skill` and `Task|Agent`, `security-gate.sh` four times under `Bash` (one per push filter, one for `gh`) and once under `Skill`, `close-out-gate.sh` three times under `Bash`, and `pilot-continue.sh` under both `Stop` and `SessionStart` (`compact`). If the file already exists, merge the `hooks` key without removing unrelated settings. Timeout unit: **seconds**. The `Task|Agent` matcher is what makes `pre-handoff-check.sh` fire when qa is spawned as a subagent — without it the gate never runs in the pipeline. The `SubagentStop` matcher names the four pipeline agents so a research fork or an Explore child never gets blocked for lacking a handoff block. The secrets hooks are not in this file: they ship with the srun plugin, so they guard projects without dev-workflow too.
 
 ```json
 {
@@ -980,6 +1063,7 @@ Set `autoCompactWindow` to 450,000 tokens on a 1M-context session model, 90,000 
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/security-gate.sh", "if": "Bash(git push*)", "timeout": 600, "onFailure": "block" },
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/security-gate.sh", "if": "Bash(git -C * push*)", "timeout": 600, "onFailure": "block" },
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/security-gate.sh", "if": "Bash(srun *)", "timeout": 600, "onFailure": "block" },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/security-gate.sh", "if": "Bash(gh *)", "timeout": 600, "onFailure": "block" },
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/paid-meter.sh", "timeout": 30 }
         ]
       },
@@ -1024,6 +1108,7 @@ Set `autoCompactWindow` to 450,000 tokens on a 1M-context session model, 90,000 
       {
         "matcher": "startup|resume",
         "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/cloud-start.sh", "timeout": 600 },
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/scan-due.sh", "timeout": 10 }
         ]
       },

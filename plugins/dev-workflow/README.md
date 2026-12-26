@@ -205,7 +205,7 @@ Any command works in a [cloud session](https://code.claude.com/docs/en/claude-co
 
 **Limits:**
 - One repo per session. With several, or in a Claude Project, the repo's hooks don't load, so none of the checks run.
-- `/pilot` takes at most 3 tasks per run, and a scheduled or looped run doesn't start: your usage figures live on your own machine, and it won't run long without them.
+- `/pilot` can't see your usage figures there, so its weekly budget doesn't apply: a run ends when its tasks and their follow-ups are done, or at your Claude limit. `--max-tasks` makes it smaller. A scheduled or looped run doesn't start.
 - No secrets reach the machine, so a check that needs one is reported as blocked.
 - Your own `~/.claude/CLAUDE.md` doesn't load. The project's `CLAUDE.md` carries your commit style instead.
 

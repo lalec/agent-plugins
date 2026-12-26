@@ -243,6 +243,7 @@ Substitute:
 - `<PROJECT>` → project name
 - `<PREFIX>` → project skill prefix
 - `<SOURCE_OF_TRUTH_DOCS>` → discovered docs from Phase 1 (e.g. README.md, docs/workflow.md)
+- `<COMMIT_RULE>` → how commit messages are written here, in one or two sentences: the commit rule in the user's own `~/.claude/CLAUDE.md` when it has one, since that file never reaches a cloud session, else the form the last 50 commits share. Copy the rule only, nothing else from that file. Neither exists → omit the section. When the rule excludes co-author or attribution lines from commits, also set `attribution.commit` to `""` and `attribution.sessionUrl` to `false` in `.claude/settings.json` (and `attribution.pr` to `""` only when the rule covers pull requests too) — the separate keys, never `"attribution": false`: a Claude Code version that does not know that form skips the whole settings file, hooks included
 
 ```markdown
 ## Plan Mode
@@ -263,6 +264,10 @@ Path→skill ownership is defined in `.claude/hooks/governed-paths.conf` — edi
 ## Roadmap
 
 `docs/roadmap.md` is the source of truth for open items.
+
+## Commits
+
+<COMMIT_RULE>
 
 ## Shared state
 

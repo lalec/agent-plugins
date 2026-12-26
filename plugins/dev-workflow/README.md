@@ -21,7 +21,7 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 | 8 lifecycle skills | `log`, `review`, `debug`, `deploy`, `test`, `skill`, `docs`, `graph` — one per delivery concern, shared by every agent. |
 | Delivery graph | `myapp-graph` indexes the delivery log, checks, path ownership and git, so agents ask "what verifies this file" instead of re-reading files. Rebuilt in under a second, gitignored. |
 | Domain skills | One per source directory, generated from your structure. Each owns its paths and its lint/type/test checks, and updates itself as the code changes. |
-| 17 hooks | Keep the process from being skipped: skills load before edits, handoffs are gated, nothing pushes without a close-out and a security check, and a `/pilot` run can't stall or overspend. See [the hooks](#how-the-hooks-enforce-correctness). |
+| 18 hooks | Keep the process from being skipped: skills load before edits, handoffs are gated, nothing pushes without a close-out and a security check, and a `/pilot` run can't stall or overspend. See [the hooks](#how-the-hooks-enforce-correctness). |
 | Secrets wrapper | **Values stay out of sight.** Secrets are used by name through `srun`, from your Keychain, 1Password, Dashlane, LastPass, AWS or GCP, and masked out of output. It is its own plugin; `/srun:setup` protects any other project too. |
 | `/code`, `/fix` | Run the full pipeline (dev → qa → pm) from one line, with one gate that states what done means and what will prove it. `--prod` ships after sign-off, `--no-push` stays local, `--regression full` runs the whole suite. |
 | `/pilot` | **The autonomous lane.** Give it a goal or roadmap ids; it works task after task unattended, within your Claude allowance and a weekly budget, and ends with one close-out. `--gates` puts your open decisions to you in one sitting. |
@@ -195,6 +195,20 @@ Every report ends with `runnable rows left:` and `budget:` lines for it to read.
 - For a schedule that survives a closed terminal, use the Desktop app: **Routines → New routine → Local**, this folder, `/pilot --max-tasks 1`, hourly. A bare `/loop 30m` reads `.claude/loop.md`.
 - Agents run on Sonnet by default; an item `/blueprint` marked *hard*, or `--agents session`, runs on your session's model.
 
+### Run it in a cloud session
+
+Any command works in a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) on claude.ai/code, so a run doesn't need your machine. It always ends in a pull request: it deploys nothing, and merges only when you ask. When a push to your default branch deploys, merging deploys, and the pull request says so.
+
+**Set up once:** create a cloud environment at claude.ai/code with [`shared/cloud-setup.sh`](shared/cloud-setup.sh) as its setup script. It installs the security scanners the push needs; the network settings are at the top of the file. One environment serves every project.
+
+**Then, per run:** pick that environment, one repo and Auto mode, and type `/code …` or `/pilot …`. The project's packages install themselves at the start. Tasks are pushed as they finish, because an idle machine is reclaimed.
+
+**Limits:**
+- One repo per session. With several, or in a Claude Project, the repo's hooks don't load, so none of the checks run.
+- `/pilot` can't see your usage figures there, so its weekly budget doesn't apply: a run ends when its tasks and their follow-ups are done, or at your Claude limit. `--max-tasks` makes it smaller. A scheduled or looped run doesn't start.
+- No secrets reach the machine, so a check that needs one is reported as blocked.
+- Your own `~/.claude/CLAUDE.md` doesn't load. The project's `CLAUDE.md` carries your commit style instead.
+
 ### Iterate on something small
 ```
 /tweak <describe the visual/copy/hotfix round>
@@ -326,7 +340,7 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pre-handoff-check.sh` | Skill + Task/Agent | Blocks handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part, and any dispatch after a stop file or at the paid cap |
 | `paid-meter.sh` | Bash | Blocks a paid test once today's cap is reached or usage can't be read |
 | `close-out-gate.sh` | Bash | Blocks `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | Blocks `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every flaw fixed in code has a passing replay test; asks you about anything only you may accept. A crash or timeout blocks. Catches `git -C <dir> push` and `srun … git push` too (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes) |
+| `security-gate.sh` | Bash + Skill | Blocks `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every flaw fixed in code has a passing replay test; asks you about anything only you may accept. A crash or timeout blocks. Catches `git -C <dir> push` and `srun … git push` too (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes). In a cloud session it also asks before a merge, a workflow start or a push to the default branch |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
 | `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |
@@ -335,6 +349,7 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `precompact-handover.sh` | Before compaction | Holds compaction inside a `/pilot` task until its handover is written; otherwise writes a fallback handover |
 | `pilot-continue.sh` | Turn end, after a compaction | Sends a stalled `/pilot` run on to its next step once, and points it back at its handover after a compaction |
 | `limit-mark.sh` | API limit error | Records the moment the usage limit hit, so the next `/pilot` resumes the run |
+| `cloud-start.sh` | Session start | In a cloud session only: fetches the full history, installs the project's packages and says what failed |
 | `scan-due.sh` | Session start | Never blocks — names a critical advisory, and starts the day's advisory check |
 | srun `guard.py` | Bash, Read, Grep | Blocks printing a `.env`, anything under `~/.aws` or `~/.ssh`, a password-manager entry or the environment; `grep -c` and `.env.example` stay allowed |
 | srun `redact.py` | Any tool (post) | Never blocks — masks anything shaped like a credential (`sk-…`, `ghp_…`, AWS keys, JWTs) |

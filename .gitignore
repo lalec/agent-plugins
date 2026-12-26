@@ -8,3 +8,6 @@ __pycache__/
 # Per-plugin working backlogs and local authoring notes — not public repo content
 IMPROVEMENTS.md
 plugins/*/CLAUDE.md
+
+# macOS folder metadata
+.DS_Store

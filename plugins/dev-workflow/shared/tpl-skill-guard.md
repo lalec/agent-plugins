@@ -534,12 +534,13 @@ person() {
   echo "Held for a person: report this as needing the user; the same command asks them when it runs in their own session." >&2
   exit 2
 }
-# merges_or_starts CMD: a `gh` command that merges a pull request or a branch, or starts a workflow.
+# merges_or_starts CMD: a `gh` command that merges a pull request or a branch, turns on auto-merge, or starts or
+# re-runs a workflow.
 merges_or_starts() {
   local gh='(^|[;&|({[:space:]])gh[[:space:]]+' cmd
   cmd=$(printf '%s' "${1//\\$'\n'/ }" | tr '\n' ';')
-  echo "$cmd" | grep -qE "${gh}(pr[[:space:]]+merge|workflow[[:space:]]+run)([^A-Za-z0-9_-]|\$)" && return 0
-  echo "$cmd" | grep -oE "${gh}api[[:space:]][^;&|]*/(pulls/[^/[:space:]]+/merge|merges|dispatches)([^A-Za-z0-9_/-][^;&|]*|\$)" |
+  echo "$cmd" | grep -qE "${gh}(pr[[:space:]]+merge|workflow[[:space:]]+run|run[[:space:]]+rerun)([^A-Za-z0-9_-]|\$)" && return 0
+  echo "$cmd" | grep -oE "${gh}api[[:space:]][^;&|]*/(pulls/[^/[:space:]]+/(merge|([^/[:space:]]+/)?auto_merge)|merges|dispatches|rerun|rerun-failed-jobs)([^A-Za-z0-9_/-][^;&|]*|\$)" |
     grep -qE "(-X|--method)[[:space:]=]*[\"']?(PUT|POST)|[[:space:]](-f|-F|--field|--raw-field|--input)"
 }
 # pushes_default CMD: the push updates the default branch: named as its destination, checked out now, or

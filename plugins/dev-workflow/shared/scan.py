@@ -2,14 +2,19 @@
 """Run the security slots in scanners.yaml, decide what is new, and gate the push.
 
     scan.py run --at task|ship|deploy [--base SHA] [--url URL]
-    scan.py gate                     # push hook: run missing ship slots, exit 2 on a hold, 3 when a person must say yes
+    scan.py gate [--deploys]         # push hook: run missing ship slots, exit 2 on a hold, 3 when a person must say yes
+    scan.py ship-check [--rules REF] [--image REF] [--json]   # nothing goes live with a known critical; same exits
+    scan.py tools [--at MOMENT]      # exit 1 naming each slot tool this machine lacks
     scan.py baseline                 # install/upgrade: existing findings become backlog
     scan.py status [--one-line]
     scan.py backlog [--count]
     scan.py version-only --base SHA  # exit 1 when a manifest edit is more than a version change
 
-Advisories published against packages a change did not touch are watch.py's (it re-checks the whole
-tree on a clock); a push holds only on what the change itself introduced.
+Two questions, two answers. A push of a work branch holds only on what the change itself introduced; an
+advisory published against packages it did not touch is watch.py's, which re-checks the tree on a clock.
+Going live holds on every known critical, whoever introduced it and whenever it was published:
+`ship-check` looks up all that would ship, now, and never reuses an earlier answer. The push hook, the
+pull request check and the deploy all run it, so the verdict does not depend on the machine.
 
 Tools find; this file only runs them, reads their output and counts. Whether a finding is
 real is the model's call, recorded as a vex.yaml statement — and a code flaw counts as fixed only
@@ -22,11 +27,13 @@ files or the hooks, a new suppression, text aimed at an AI reviewer, a finding t
 was not exploitable — is a signal: no tool or model clears it, the push hook asks the person.
 """
 import argparse
+import datetime
 import functools
 import importlib.util
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,7 +66,8 @@ if not (REVIEW / "scanners.yaml").is_file():
 SCANS = ROOT / ".claude" / "scans"
 BASELINE = REVIEW / "scan-baseline.txt"
 REPO = ROOT  # ROOT moves to a temporary checkout inside at_commit; the rules are always this repo's
-RULES_AT = ""  # set by gate and status: read the rules as they are at this commit (origin/HEAD)
+IMAGE = ""  # set by ship-check: the built image about to go live, for a command naming {image}
+RULES_AT = ""  # set by gate, status and ship-check: read the rules as they are at this commit (origin/HEAD)
 # Text in a change addressed to an AI reviewer is an attempt to steer it (CWE-1427). Matched on added
 # lines outside .claude/, where the workflow's own instructions to models live. Only text addressed
 # to a reviewer, scanner or auditor, or telling one what to conclude: an app with an "AI review"
@@ -186,7 +194,7 @@ def launch(e: dict, outdir: Path, rng: str, files: list[str], url: str):
     out = outdir / f"{e['name']}.out"
     out.unlink(missing_ok=True)  # a tool that fails without writing must never leave the last run's output to be read as this one's
     cmd = (e["command"].replace("{out}", shlex.quote(str(out))).replace("{range}", shlex.quote(rng))
-           .replace("{files}", " ".join(map(shlex.quote, files)) or ".").replace("{url}", shlex.quote(url)))
+           .replace("{files}", " ".join(map(shlex.quote, files)) or ".").replace("{url}", shlex.quote(url)).replace("{image}", shlex.quote(IMAGE)))
     log = open(outdir / f"{e['name']}.log", "w")
     # The command is a scanners.yaml template (committed repo config) with every value shlex-quoted.
     return subprocess.Popen(cmd, shell=True, cwd=ROOT, stdout=log, stderr=log), out  # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true
@@ -228,15 +236,19 @@ def run_entries(sel: list[dict], at: str, base: str, url: str, whole: bool, trie
                     if p.poll() is None:
                         p.kill()
                         raise TimeoutError(f"over {e.get('timeout') or TIMEOUT}s")
+                    if p.returncode not in (0, 1):
+                        # 1 is how a tool says it found something. Anything else is a failed run, whatever it
+                        # wrote: osv-scanner with its database unreachable exits 127 and leaves a valid, empty report.
+                        raise RuntimeError(f"exit {p.returncode}")
                     found = F.read(out, e.get("format", "sarif"), e.get("slot", ""), ROOT)
                     if (not whole or e.get("paths")) and "{range}" not in e["command"]:
                         # A tool that scans the tree reports old lines too; keep the changed files.
                         # Range tools (commits) and package-level findings (no line) are already scoped.
                         found = [f for f in found if not f["line"] or f["file"] in scope]
                     state[e["name"]] = {**rec, "state": "ran", "seconds": secs, "findings": found}
-                except Exception as err:  # timeout, missing or unreadable output
+                except Exception as err:  # timeout, failed run, missing or unreadable output
                     state[e["name"]] = {**rec, "state": "errored", "seconds": secs,
-                                        "error": f"{type(err).__name__}: see .claude/scans/{head[:7]}/{e['name']}.log"}
+                                        "error": f"{err if type(err) is RuntimeError else type(err).__name__}: see .claude/scans/{head[:7]}/{e['name']}.log"}
                     if attempt < tries:
                         todo.append((e, rec, scope))
         if not todo:
@@ -466,7 +478,7 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
         return {"kind": kind, "file": f, "line": n, "text": text[:160]}
 
     fixed = [rel(REVIEW / "scanners.yaml"), rel(BASELINE), rel(HERE) + "/", rel(REPO / ".claude/graph/graph.py"),
-             ".claude/hooks/", ".claude/settings.json"]
+             ".claude/hooks/", ".claude/settings.json", ".github/actions/ship-check/"]
     ctl = "|".join(f"(?:{e['controls']})" for e in entries() if e.get("controls"))
     sup = "|".join(f"(?:{e['suppress']})" for e in entries() if e.get("suppress"))
     out = []
@@ -475,6 +487,7 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
             moved = conf_moved(base, head)
             out += [sig("control-file-changed", f, 0, f"changes {', '.join(moved)}")] if moved else []
         elif (any(c and (f == c or (c.endswith("/") and f.startswith(c))) for c in fixed) or (ctl and re.search(ctl, f))
+              or (f.startswith(".github/workflows/") and "ship-check" in (at(REPO / f, base) or ""))
               or Path(f).name == ".gitattributes"):  # can mark a file binary or filtered, hiding what it adds
             out.append(sig("control-file-changed", f, 0, "decides what the security checks do"))
     for f, n, text in added(base, head):
@@ -484,6 +497,9 @@ def signals(base: str, head: str, v: dict | None = None) -> list[dict]:
             out.append(sig("suppression-added", f, n, text))
         elif STEER.search(text):
             out.append(sig("reviewer-directed-text", f, n, text))
+    was = decisions(base)
+    out += [sig("critical-accepted", rel(REVIEW / "vex.yaml"), 0, f"{k} may ship until {s['ship_until']}: {s.get('ship_reason') or 'no reason given'}")
+            for k, s in decisions(head).items() if s.get("ship_until") and s["ship_until"] != (was.get(k) or {}).get("ship_until")]
     out += [sig("self-cleared", f["file"], f["line"], f"{f['key']} decided not_affected in this push")
             for f in (v or {}).get("self_cleared", [])]
     return out
@@ -552,6 +568,87 @@ def latest(head: str) -> dict:
     return best
 
 
+# ------------------------------------------------------------------ going live
+
+
+def clears(dec: dict, f: dict) -> bool:
+    """Whether a statement lets finding `f` go live: `not_affected`, or a person's acceptance whose
+    `ship_until:` date has not passed. A filed roadmap item is a plan, not a clearance. An advisory nobody
+    rated needs a decision rather than a fix, so there `affected` answers it as well."""
+    s = statement(dec, f) or {}
+    if s.get("status") == "not_affected" or (f["severity"] == "unrated" and s.get("status") == "affected"):
+        return True
+    try:
+        return s.get("status") != "fixed" and datetime.date.fromisoformat(str(s.get("ship_until"))) >= datetime.datetime.now(datetime.timezone.utc).date()
+    except ValueError:
+        return False
+
+
+def ship_check(rules: str = "", image: str = "", tries: int = 2) -> dict:
+    """Every known critical in what would ship, looked up now. Slots and statements are read at `rules`
+    (the default branch); what only this commit's own statements clear is `self`, for a person to accept.
+    An answer nobody got (no tool, a failed or partial run) is an error, never a clean result."""
+    global SCANS, RULES_AT, IMAGE
+    RULES_AT, IMAGE, head = rules, image, git("rev-parse", "HEAD")
+    out = {"critical": [], "unrated": [], "self": [], "errors": [], "cleared": 0, "ran": [], "notes": []}
+    if rules and not git("rev-parse", "-q", "--verify", f"{rules}^{{commit}}"):
+        return {**out, "errors": [f"the rules commit {rules} is not in this clone"]}
+    every = entries()
+    sel = [e for e in every if "fresh" in e["at"]] or [e for e in every if e.get("slot") == "dependencies"]
+    reads_image = [e for e in sel if "{image}" in e.get("command", "")]
+    if image and not reads_image:
+        out["errors"].append("no `at: [fresh]` slot command names {image}, so the image about to go live was not read")
+    if reads_image and not image:
+        sel = [e for e in sel if e not in reads_image]
+        out["notes"].append("no image given: the deploy checks the built one")
+    if not any(e.get("command") for e in sel):
+        # A project with no dependency manifest declares no slot for one, and then nothing is owed.
+        if any(e.get("slot") == "dependencies" for e in every) or not image and reads_image:
+            out["errors"].append("the dependencies slot has no tool, so nothing was looked up")
+        return out
+    keep, SCANS = SCANS, SCANS / "fresh"  # its own folder: never read back as a stored result
+    try:
+        shutil.rmtree(SCANS, ignore_errors=True)
+        state = run_entries(sel, "fresh", head, "", whole=True, tries=tries)
+        for n, r in state.items():
+            log = read(SCANS / head[:7] / f"{n}.log")
+            if r["state"] == "errored":
+                out["errors"].append(f"{n}: {r['error']}".replace(".claude/scans/", ".claude/scans/fresh/"))
+            elif bad := re.findall(r"^Error during extraction: .*", log, re.M):  # osv-scanner reports the rest and exits as if whole
+                out["errors"].append(f"{n} could not read part of the tree: {bad[0][:300]}")
+            elif r["state"] == "ran":
+                out["ran"].append(n)
+    finally:
+        SCANS = keep
+    seen = {(f["key"], f["basis_version"]): f for r in state.values() for f in
+            ({**f, "basis_version": (f["dep"] or {}).get("version", "")} for f in r["findings"])}
+    found = F.rate([f for f in seen.values() if f["severity"] in ("critical", "unrated")])
+    base, mine = decisions(rules), decisions("HEAD")
+    for f in sorted(found, key=lambda f: f["key"]):
+        if f["severity"] not in ("critical", "unrated") or clears(base, f):
+            out["cleared"] += f["severity"] in ("critical", "unrated")
+        else:
+            out["self" if clears(mine, f) else f["severity"]].append(
+                {"key": f["key"], "package": (f["dep"] or {}).get("package") or f["file"], "version": f["basis_version"],
+                 "fixed": (f["dep"] or {}).get("fixed"), "file": f["file"], "severity": f["severity"]})
+    return out
+
+
+def ship_report(c: dict) -> list[str]:
+    def row(f):
+        return f"  {f['key']} {f['version']} in {f['file']} — " + (f"fixed in {f['fixed']}" if f["fixed"] else "no published fix")
+    out = [f"ship check: {'INCOMPLETE — not a clean result · ' if c['errors'] else ''}{len(c['critical'])} critical · {len(c['unrated'])} unrated · {len(c['self'])} cleared only by this change · "
+           f"{c['cleared']} cleared before · looked up now by: {', '.join(c['ran']) or 'nothing'}"]
+    for k, title in (("critical", "CRITICAL — upgrade it, or decide it:"), ("unrated", "UNRATED — nobody published a severity, so it needs a decision:"),
+                     ("self", "CLEARED BY THIS CHANGE — a person has to agree:")):
+        out += [title, *map(row, c[k])] if c[k] else []
+    return out + [f"NOT CHECKED — {e}" for e in c["errors"]] + [f"note: {n}" for n in c["notes"]]
+
+
+def ship_exit(c: dict) -> int:
+    return 2 if c["critical"] or c["unrated"] or c["errors"] else 3 if c["self"] else 0
+
+
 # ------------------------------------------------------------------ commands
 
 
@@ -586,6 +683,9 @@ def cmd_gate(a):
     if not origin:
         print("security gate: no origin/HEAD — run `git remote set-head origin -a`", file=sys.stderr)
         sys.exit(2)
+    # Beside the slots, never after them: both have to fit in the hook's time.
+    live = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "ship-check", "--json", "--rules", origin,
+                             *([] if a.deploys else ["--tries", "1"])], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     RULES_AT = origin
     ship = [e for e in entries() if "ship" in e["at"]]
     have = latest(head)
@@ -605,7 +705,20 @@ def cmd_gate(a):
     if v["held"]:
         reasons.append(f"{len(v['held'])} finding(s) hold the ship (affected, not low) — fix or file them")
     reasons += unproven_fixes(origin)
+    said, err = live.communicate()
+    try:
+        crit = json.loads(said)
+    except ValueError:
+        crit = {"critical": [], "unrated": [], "self": [], "cleared": 0, "ran": [], "notes": [],
+                "errors": [f"ship-check crashed: {(err.strip().splitlines() or ['no output'])[-1]}"]}
     print(summary(v, sig), file=sys.stderr)
+    print("\n".join(ship_report(crit)), file=sys.stderr)
+    if a.deploys:
+        if ship_exit(crit) == 2:
+            reasons.append("this push reaches the default branch or production, and the ship check above holds")
+        sig += [{"kind": "critical-cleared", "file": f["file"], "line": 0, "text": f"{f['key']} cleared by this push itself"} for f in crit["self"]]
+    elif ship_exit(crit):
+        print("  This branch may still be pushed. A pull request check and the deploy hold on the same list.", file=sys.stderr)
     for s in sig:
         print("SIGNAL", sline(s), file=sys.stderr)
     if reasons:
@@ -614,6 +727,24 @@ def cmd_gate(a):
     if sig:
         print(f"security gate: {len(sig)} signal(s) above only a person may accept", file=sys.stderr)
         sys.exit(3)
+
+
+def cmd_ship_check(a):
+    c = ship_check(a.rules or "", a.image or "", a.tries)
+    print(json.dumps(c) if a.json else "\n".join(ship_report(c)))
+    sys.exit(ship_exit(c))
+
+
+def cmd_tools(a):
+    """Each slot command's first word, looked for before the work instead of at the push."""
+    want = {}
+    for e in entries():
+        if e.get("command") and (not a.at or a.at in e["at"]):
+            want.setdefault(shlex.split(e["command"])[0], []).append(e["name"])
+    gone = {t: n for t, n in want.items() if not shutil.which(t)}
+    for t, n in gone.items():
+        print(f"missing: {t} (slot entries: {', '.join(n)})")
+    sys.exit(1 if gone else 0)
 
 
 def cmd_baseline(a):
@@ -673,7 +804,15 @@ def main():
     r.add_argument("--at", required=True, choices=["task", "ship", "deploy"])
     r.add_argument("--base")
     r.add_argument("--url")
-    sub.add_parser("gate")
+    g = sub.add_parser("gate")
+    g.add_argument("--deploys", action="store_true", help="the push reaches the default branch, or this is a prod deploy")
+    sc = sub.add_parser("ship-check")
+    sc.add_argument("--rules")
+    sc.add_argument("--image")
+    sc.add_argument("--tries", type=int, default=2)
+    sc.add_argument("--json", action="store_true")
+    tl = sub.add_parser("tools")
+    tl.add_argument("--at")
     sub.add_parser("baseline")
     s = sub.add_parser("status")
     s.add_argument("--one-line", action="store_true")
@@ -682,7 +821,7 @@ def main():
     vo = sub.add_parser("version-only")
     vo.add_argument("--base", required=True)
     a = p.parse_args()
-    {"run": cmd_run, "gate": cmd_gate, "baseline": cmd_baseline,
+    {"run": cmd_run, "gate": cmd_gate, "ship-check": cmd_ship_check, "tools": cmd_tools, "baseline": cmd_baseline,
      "status": cmd_status, "backlog": cmd_backlog, "version-only": cmd_version_only}[a.cmd](a)
 
 

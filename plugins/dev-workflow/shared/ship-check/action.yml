@@ -1,0 +1,18 @@
+# .github/actions/ship-check — nothing goes live with a known critical vulnerability.
+# One action for the pull request check and every deploy job, so both give the same answer. In a deploy job it
+# goes after the build and before the first step that changes what is live, with `image:` where one was built.
+name: Ship check
+description: Fails when anything that would ship has a known critical vulnerability, looked up now.
+inputs:
+  image:
+    description: The built container image about to go live. Leave out where none ships.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/ship-check.sh"

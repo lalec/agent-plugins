@@ -3,6 +3,11 @@
 #
 #   write (status line):  statusLine.command = bash ~/.claude/usage-snapshot.sh <your original command>
 #   read  (a run):        bash ~/.claude/usage-snapshot.sh --read [--mark NAME]
+#   record (no status line): bash ~/.claude/usage-snapshot.sh --record five_hour=0.05@<epoch> seven_day=0.08@<epoch> context=<used>/<max>
+#
+# --record is for a session that renders no status line, such as a cloud one: the run reads the same
+# figures from its own session's events and hands them over as printed there - a share of 1, and the epoch
+# the window resets at. They land in the same file, so --read and everything built on it work unchanged.
 #
 # Also tees the session's own cost.total_cost_usd, printed as `spend:` beside the total across sessions,
 # so a run can tell its own share of a window's rise from what other sessions spent meanwhile.
@@ -198,6 +203,42 @@ else:
 print("\n".join(lines))
 PY
   exit 0
+fi
+
+# ============================== record mode ===================================================
+if [ "$1" = "--record" ]; then
+  shift
+  DIR="$DIR" SID="${CLAUDE_CODE_SESSION_ID:-}" python3 - "$@" <<'PY'
+import json, os, re, sys, time
+d, sid = os.environ["DIR"], os.environ["SID"]
+if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+    sys.exit("usage: no session id, so nothing is recorded")
+row = {}
+for a in sys.argv[1:]:
+    w = re.fullmatch(r"(five_hour|seven_day)=([0-9.]+)@([0-9]{9,11})", a)
+    c = re.fullmatch(r"context=([0-9]+)/([1-9][0-9]*)", a)
+    if w and float(w[2]) <= 1.5:
+        row[w[1]] = {"used_percentage": round(float(w[2]) * 100, 1), "resets_at": int(w[3])}
+    elif c:
+        row["context"] = {"used_percentage": round(100 * int(c[1]) / int(c[2]), 1)}
+    else:
+        sys.exit(f"usage: cannot read {a!r}: a share of 1 and an epoch, as five_hour=0.05@1798683600")
+if not row:
+    sys.exit("usage: nothing to record")
+os.makedirs(d, exist_ok=True)
+p = os.path.join(d, sid + ".json")
+try:
+    with open(p) as fh:
+        old = json.load(fh)
+except Exception:
+    old = {}
+old.update(row, sid=sid, written_at=int(time.time()))
+with open(p + ".tmp", "w") as fh:
+    json.dump(old, fh)
+os.replace(p + ".tmp", p)
+print("recorded: " + ", ".join(sorted(row)))
+PY
+  exit $?
 fi
 
 # ============================== write mode (default) ==========================================

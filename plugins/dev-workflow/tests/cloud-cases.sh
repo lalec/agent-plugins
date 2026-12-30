@@ -13,7 +13,7 @@ git init -q "$T/origin"; cd "$T/origin" || exit 1
 mkdir -p .claude/hooks .claude/skills/x-review/scripts
 for h in cloud-start.sh security-gate.sh push-match.sh; do block "$h" > ".claude/hooks/$h"; done
 printf "DEPENDENCY_MANIFESTS='^lock\$'\nCLOUD_SETUP=('echo run >> setup.log')\n" > .claude/hooks/governed-paths.conf
-echo 'import os, sys; print("stub"); sys.exit(int(os.environ.get("STUB_RC", "0")))' > .claude/skills/x-review/scripts/scan.py
+echo 'import os, sys; print("stub"); open(os.environ.get("STUB_LOG", os.devnull), "a").write(" ".join(sys.argv[1:]) + "\n"); sys.exit(int(os.environ.get("STUB_RC", "0")))' > .claude/skills/x-review/scripts/scan.py
 echo 1 > lock; git add -A; git commit -qm one; git commit -q --allow-empty -m two
 git clone -q --depth 1 "file://$T/origin" "$T/clone"; cd "$T/clone" || exit 1
 git remote set-head origin -d; export CLAUDE_PROJECT_DIR="$T/clone"
@@ -58,5 +58,12 @@ check pass "$(gate 'git push origin claude/main')" "another branch pushed from t
 check hold "$(CLAUDE_CODE_SESSION_ATTENDED=0 gate 'gh pr merge 1')" "nobody attending"
 unset CLAUDE_CODE_REMOTE
 for c in "${MERGES[@]}" 'git push origin main'; do check pass "$(gate "$c")" "outside a cloud session: $c"; done
+# A merge ships the branch, so it meets the same scan as a push to the default branch, on every machine.
+for c in 'gh api -X PUT repos/o/r/pulls/1/merge -f sha=abc' 'gh pr merge 1 --squash' 'gh api repos/o/r/merges -f base=main -f head=x' 'gh api -X PUT repos/o/r/pulls/1/ccr/auto_merge'; do
+  : > "$T/log"; check hold "$(STUB_RC=2 STUB_LOG="$T/log" gate "$c")" "a known critical holds: $c"
+  check 'gate --deploys' "$(cat "$T/log")" "scanned as something that ships: $c"
+done
+check pass "$(STUB_RC=2 gate 'gh workflow run deploy.yml')" "a workflow start scans nothing"
+check hold "$(CLAUDE_CODE_REMOTE=true STUB_RC=2 gate 'gh pr merge 1')" "a cloud session is not asked to accept a critical"
 echo "$((n-f))/$n passed"
 [ "$f" = 0 ]

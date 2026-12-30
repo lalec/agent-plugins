@@ -161,7 +161,9 @@ It gives everything the goal covers a route, asks once up front (when you typed 
 - A decision a task needs is taken the way the run would recommend, and reported, so one word overturns it.
 - Anything that can't be undone, spends beyond its grant or reaches real people is parked for you.
 - Push and prod deploy happen once, at the close-out. A push carrying something only you may accept waits for you under Open.
-- It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task.
+- It works on its own branch and ends in a pull request, on your machine or in the cloud. If you answered *Ship*, it merges that once every check is green, then deploys.
+- **A limit is a pause.** At the 5-hour or weekly limit, or the weekly budget, it saves, sets a wake-up for the reset and carries on by itself.
+- **Any machine can continue it.** Progress is pushed after every stage. If the laptop closes or the cloud machine disappears, type `/pilot` in any session of the repo and it goes on from the last stage, without asking again.
 
 `--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
 
@@ -177,7 +179,7 @@ Re-measures each open decision first: ones the evidence has killed close themsel
 /loop 30m /pilot --max-tasks 1
 ```
 `/pilot` with nothing after it is the **standing mission**: what `/whats-up` would say needs doing — a critical advisory first, then started work, then the backlog — asking nothing. It stops on:
-- the **weekly budget** (`--budget`, default 30 points of your 7-day allowance, counted across every run);
+- the **weekly budget**, until your week resets (`--budget`, default 30 points of your 7-day allowance, counted across every run);
 - a stop file — `touch .claude/pilot/stop` ends it at the next task;
 - three failed tasks in a row, or a nearly full disk;
 - the **daily cap** on paid services your tests call (`PAID_DAILY_CAP` in `governed-paths.conf`, worked out at install).
@@ -197,7 +199,7 @@ Every report ends with `runnable rows left:` and `budget:` lines for it to read.
 
 ### Run it in a cloud session
 
-Any command works in a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) on claude.ai/code, so a run doesn't need your machine. It always ends in a pull request: it deploys nothing, and merges only when you ask. When a push to your default branch deploys, merging deploys, and the pull request says so.
+Any command works in a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) on claude.ai/code, so a run doesn't need your machine. The rules are the same as on your machine; it can't deploy, so it ends in a pull request and merges only when you ask. When a push to your default branch deploys, merging deploys, and the pull request says so.
 
 **Set up once:** create a cloud environment at claude.ai/code with [`shared/cloud-setup.sh`](shared/cloud-setup.sh) as its setup script. It installs the security scanners the push needs; the network settings are at the top of the file. One environment serves every project.
 
@@ -205,7 +207,6 @@ Any command works in a [cloud session](https://code.claude.com/docs/en/claude-co
 
 **Limits:**
 - One repo per session. With several, or in a Claude Project, the repo's hooks don't load, so none of the checks run.
-- `/pilot` can't see your usage figures there, so its weekly budget doesn't apply: a run ends when its tasks and their follow-ups are done, or at your Claude limit. `--max-tasks` makes it smaller. A scheduled or looped run doesn't start.
 - No secrets reach the machine, so a check that needs one is reported as blocked.
 - Your own `~/.claude/CLAUDE.md` doesn't load. The project's `CLAUDE.md` carries your commit style instead.
 
@@ -340,7 +341,7 @@ Then one last line: the command to run next — usually one `/pilot` over every 
 | `pre-handoff-check.sh` | Skill + Task/Agent | Blocks handing to `myapp-qa` with uncommitted changes or lint/type errors in the changed part, and any dispatch after a stop file or at the paid cap |
 | `paid-meter.sh` | Bash | Blocks a paid test once today's cap is reached or usage can't be read |
 | `close-out-gate.sh` | Bash | Blocks `git push` before the close-out has logged governed or deploy changes (`CLOSEOUT_OVERRIDE=1` overrides) |
-| `security-gate.sh` | Bash + Skill | Blocks `git push` or a prod deploy until every scanner has read what ships, every new finding has a decision and every flaw fixed in code has a passing replay test; asks you about anything only you may accept. A crash or timeout blocks. Catches `git -C <dir> push` and `srun … git push` too (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes). Looks up known critical vulnerabilities at that moment: lists them on a work branch, blocks a push to the default branch or a prod deploy. In a cloud session it also asks before a merge, a workflow start or a push to the default branch |
+| `security-gate.sh` | Bash + Skill | Blocks `git push`, a `gh` merge or a prod deploy until every scanner has read what ships, every new finding has a decision and every flaw fixed in code has a passing replay test; asks you about anything only you may accept. A crash or timeout blocks. Catches `git -C <dir> push` and `srun … git push` too (`CLOSEOUT_OVERRIDE=1` skips the checks for a push only, and only with your yes). Looks up known critical vulnerabilities at that moment: lists them on a work branch, blocks a push to the default branch or a prod deploy. In a cloud session it also asks before a merge, a workflow start or a push to the default branch |
 | `ref-sync-check.sh` | Bash (post) | Warns after a commit that drifts from reference docs, `REF_WATCH` or `deploy-config.yaml`, or adds an em dash to user-facing copy |
 | `skill-mark.sh` | Skill (post) | Records loaded skills for the guards and the delivery log |
 | `post-commit.sh` | Bash (post) | Reminds to run `myapp-log` after a commit |

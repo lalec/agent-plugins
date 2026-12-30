@@ -1,6 +1,6 @@
 # Proposal: finish what was asked, on any machine
 
-**Status:** proposal, 2026-12-30. Change 4 and the scoping half of change 1 are built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
+**Status:** proposal, 2026-12-30. Changes 4, 7 and 8, most of 3 and the scoping half of 1 are built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
 
 **Goal.** You give one goal. The run carries it until every item is done or needs something only you can give, and the result is a pull request, not commits on one machine. Where it runs makes no difference to the rules.
 
@@ -25,12 +25,12 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 |---|---|---|---|
 | 1 | A goal runs to its end | scoping built; the rest needs 3 and 8 | one project |
 | 2 | Ask only what the prompt left open | the two branches | same project |
-| 3 | Pull request from the first task, deploy separate | nothing | a project where merging deploys nothing |
+| 3 | Pull request from the first task, deploy separate | built for `/pilot` | a project where merging deploys nothing |
 | 4 | Nothing ships with a known critical vulnerability | built | a project where merging deploys |
 | 5 | One file per log entry, roadmap item and check | all project branches merged | one project |
 | 6 | Hooks that also run in Claude Projects | a test, below | a scratch repo |
-| 7 | One workflow on any machine | the two branches | one project |
-| 8 | A usage limit is a pause | 3, 7 | same project |
+| 7 | One workflow on any machine | built | one project |
+| 8 | A usage limit is a pause | built | same project |
 | 9 | Several runs at once | 8; better after 5 | same project |
 | 10 | Slim the templates | 1–9 settled | five real tasks |
 
@@ -40,8 +40,7 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 
 Left:
 
-- **Continuing after a usage limit** on another machine needs change 8. Today a run resumes in its own session, or from the ids in its report.
-- **Closing a plan that looks finished** stays a question until change 3, because children may exist on a machine nobody pushed from.
+- **Closing a plan that looks finished** stays a question while a machine may hold children nobody pushed.
 - **Across repos** stays outside dev-workflow. A session never edits another repo, so one goal over two repos is one session per repo, or a Claude Project that starts one thread per repo (change 6).
 
 ### 2. Ask only what the prompt left open
@@ -58,17 +57,7 @@ Left:
 
 ### 3. Pull request from the first task, deploy separate
 
-**Today.** A cloud session pushes per task and opens the pull request at close-out. A run on a person's machine commits to the current branch, and holds everything when a push deploys.
-
-**Rule.** Every run, on any machine, works on its own branch, opens the pull request after its first finished task, and updates it after each one. Merging and deploying are separate steps that a person asks for.
-
-- The rule moves from `<PREFIX>-deploy § Cloud session` to `§ Push policy`, so it exists once. The cloud section keeps only what is special to that machine.
-- A project with no remote works as it does today, and a project where pushing any branch deploys still asks first.
-- `--no-push` stays, and the report says the work exists on one machine only.
-- `/whats-up` puts work that exists on one machine at the top of Open.
-- **One pull request per run, not per task.** Tasks in a run build on each other, so separate pull requests would have to be stacked and merged in order. An item that shares no files with the rest can still have its own run.
-
-**Done when** ending a session at any task boundary loses nothing.
+**Built for `/pilot`, on every machine.** The rule is `<PREFIX>-deploy` § Pull request. Left: `/code` and `/fix` on a machine that can deploy still commit where they are.
 
 ### 4. Nothing ships with a known critical vulnerability
 
@@ -102,55 +91,21 @@ Either way, a run should notice that its hooks are off and say so before it star
 
 ### 7. One workflow on any machine
 
-**Today.** 28 lines across the four template files say what is different in a cloud session. Each is a second version of a rule, and each can drift.
-
-**Rule.** No rule names a machine. A rule names what it needs, and one script says whether this machine has it.
-
-`runtime.sh` prints one line per ability: `yes`, `no` or `unknown`, with the reason. It is the only file that may read `CLAUDE_CODE_REMOTE` or `uname`.
-
-| Ability | Without it |
-|---|---|
-| hooks are active | say so first; `/pilot` does not start; change 4 still guards the deploy |
-| can deploy | end in the pull request |
-| has secrets | the check that needs one is `blocked` |
-| can run containers | start Docker once, then `blocked`. Starting `dockerd` worked in a cloud container; images for another processor type were not tested |
-| can read usage | see change 8 |
-| can wake itself | see change 8 |
-
-- **Most differences disappear** instead of moving. With change 3 every run ends in a pull request, so the cloud rule becomes the only rule.
-- **What stays different is setup,** not behaviour: a fresh clone needs its packages installed.
-- **Kept honest by a test:** no template outside `runtime.sh` may match `CLAUDE_CODE_REMOTE` or `cloud session`, and every hook case runs in both modes and must give the same verdict.
-
-**Done when** that test passes and one goal, run once on each kind of machine, asks the same questions and ends in the same kind of pull request.
+**Built.** Rules ask what a machine can do, not what it is called, and usage is read the same way everywhere. No separate `runtime.sh` was needed: after changes 3 and 8 the only ability left to ask about is whether the machine can deploy. Left: noticing that a session's hooks are not loaded (change 6).
 
 ### 8. A usage limit is a pause
 
-**Today.** The run predicts whether the next task fits in what is left, and ends if it might not. What it needs to restart is in `.claude/pilot/` and `.claude/handovers/`, which are ignored by Git, so only that machine can continue. In a cloud session usage is treated as unknown, so a scheduled run exits at once.
+**Built.** The rule is in `CONTRACT.md` under Keep going. Two things differ from what was proposed: the record sits on the run's own branch, because a cloud session may push only the branch it was given, and the rule for when to pause is the existing one, since pausing no longer costs anything.
 
-**Rule.** Any stop is handled the same way: a limit, a crash, a reclaimed cloud machine, a closed lid. The run's state is in Git, so whoever comes next continues.
-
-1. **Save at every stage, not only every task.** After dev, after qa and at close-out: commit, push, and write the next step to the run's file. That file lives on a branch named `dev-workflow/runs`, one small file per run: goal, items, owner, branch, pull request, next step, last update. It holds no code and is never merged. A stop then costs one stage at most.
-2. **Starting is resuming.** `/pilot` first looks for an unfinished run it may continue. There is no separate resume command, and it does not ask.
-3. **No prediction.** Start the next task while the 5-hour window is under 90% used. Above that, save and wait for the reset. 90% is a starting value, not a measured one. A task cut off in the middle is resumed from its last stage. The weekly `--budget` stays, because it is a person's choice about money, not a guess about time.
-4. **Waking up is the only part that depends on the machine.** Use the first that works: Claude Code's own continue after a limit, then one wake-up set for the reset time, then the next session that opens in the repo. All three run the same step 2, so a missed wake-up costs time and not work.
-
-**Usage can be read in the cloud.** The session's own event list carries `rate_limit_event` with both windows, their share used and their reset times. Read on 2026-12-30: 7% of five hours, 6% of the week. `usage-snapshot.sh` gets a second source and keeps the arithmetic.
-
-**To test first.** Claude Code documents continuing by itself for an open terminal session and for Project threads. For a single cloud session it does not say. A wake-up set in advance does not depend on the answer.
-
-**Done when** a run killed at a random point is finished by a different machine, with no repeated task and no question.
+**Not proven:** that a wake-up set before a limit is delivered in a cloud session after that limit resets.
 
 ### 9. Several runs at once
 
 **Today.** One run per repo, held by a marker file on one machine. Two cloud sessions cannot see each other's marker, so both would take the same item.
 
-**Rule.** The run files from change 8 are also the list of who works on what.
+**Built with change 8:** a run sees what other runs hold and leaves those items alone, and two sessions cannot both continue one run.
 
-- **Claiming an item is a push to that branch.** Git accepts one of two competing pushes. The other run fetches, sees the item is taken and picks another.
-- **Taking over is the same push.** A run may be continued by another when it is waiting for a reset or its last update is over 6 hours old. The old owner's next save is refused, so it stops instead of overwriting.
-- **Items that touch the same files go to one run.** The run file lists the paths, and `/pilot` skips an item whose paths another run holds.
-- **All runs share one allowance.** Each reads the same figures, so all pause and resume together. Start with two per repo and raise it on evidence.
-- `/whats-up` reads this branch, so it answers "what is running" from any machine.
+**Left:** two runs that start in the same minute can still pick the same items, because each only sees what the other has pushed; and items that touch the same files should go to one run.
 
 **Tested as a prototype:** six clones claimed from four items at the same moment. Four got one each, two got none, no item was claimed twice. After a takeover the old owner's push was refused. Not tested: pushing this branch from a cloud session, which may ask for permission.
 
@@ -174,7 +129,7 @@ The command templates are about 40,500 words, the lifecycle templates 25,300 and
 1. Change 4 is built. Upgrade one project, clear the criticals it lists, then upgrade the others.
 2. The test in change 6, and the wake-up test in change 8. Neither changes a template.
 3. The preparation above, when the two branches are available.
-4. Changes 7, 3 and 8 together in one project: they rewrite the same rules, and 8 needs the pushes that 3 introduces.
+4. Changes 3, 7 and 8 are built; try them in one project.
 5. Change 2, and what is left of change 1.
 6. Change 5, project by project, when no old branch is left. Then change 9.
 7. Change 10.
@@ -190,7 +145,6 @@ Each has a recommendation, which stands unless changed.
 | Pull requests in every project, or only where a push deploys? | Every project. One path is simpler, and it is what makes parallel work safe. |
 | May a run merge low-risk pull requests itself? | Not yet. Decide after change 4 has run on real pull requests. Auth, migrations and production always stay with a person. |
 | May a run take its own recommendation on a reversible choice nobody answered? | Yes, listed at the end with what would undo it. |
-| May an unattended run start when usage cannot be read? | Yes, when it carries `--max-tasks`. |
 | May a run continue by itself after a reset? | Yes. It continues work already approved, and change 4 guards what ships. |
 | Does a critical stop a deploy that has nothing to do with it? | Yes, unless a person approved an exception with an end date. |
 

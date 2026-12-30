@@ -174,7 +174,7 @@ Rules:
   - *Cap:* query the last 14 days of the same usage and set each unit's cap to 2× the median day, floored at **three** full runs of every declared paid set — one task's worst case (the sign-off pass plus two fix cycles), so a task can always finish. No history → the floor. Write the derivation (`# 2x median of 14 days = <N>`) as a comment above `PAID_DAILY_CAP`.
 - `paid-meter.sh` fires on Bash **mid-task**, unlike `UNATTENDED_DENY`: an edit can be reverted, money spent cannot, so the guard sits where the spend happens.
 - The entry-point skills (`code`, `fix`, `pilot`, … — the fixed names in `preflight.md § Where the entry points live`) are `OPEN`, exactly as `.claude/commands/` always was: they are commands in Rules 1–2's sense and no lifecycle skill owns them. The entry sits **before** the `.claude/skills/` catch-all, or every edit to one would demand `<PREFIX>-skill` loaded.
-- `.claude/pilot/` is always `EXEMPT` and gitignored whole — `/pilot` writes its run markers there at the top level and the lifecycle hooks write `limit-hit`; nothing in it is tracked. (Legacy note, kept so a grep finds it: the directory once held a tracked `shift.sh`, a verbatim plugin copy that no skill authors
+- `.claude/pilot/` is always `EXEMPT` and gitignored — `/pilot` writes its run markers there at the top level and the lifecycle hooks write `limit-hit`. The one tracked thing is an open run's record, `runs/<branch>.json`, which `runs.py` adds with `-f` on the run's own branch and removes when the run closes. (Legacy note, kept so a grep finds it: the directory once held a tracked `shift.sh`, a verbatim plugin copy that no skill authors
 - `<PREFIX>-test/references/custom-tests.yaml` is always `EXEMPT` — the `/code`/`/fix` Step 1.5 persist step writes it at the top level and carries the schema itself; gating it forces a full skill load per pipeline run for a 10-line append
 - `<PREFIX>-review/references/vex.yaml` and `scan-baseline.txt` are always `EXEMPT` — the review writes a status from inside `<PREFIX>-qa`, `/audit` and the ship step write them at the top level, and `scan.py` treats a commit touching only `EXEMPT` paths as no change to rescan, and `<PREFIX>-review` is a read-only reference skill that owns no write path of its own
 - **Every installed `<PREFIX>-*` skill gets a self-ownership entry** (`'^\.claude/skills/<PREFIX>-<name>/:<PREFIX>-<name>'`) before the `.claude/skills/` catch-all — a skill maintains its own SKILL.md and `references/` with itself loaded. The `<PREFIX>-skill` catch-all after them still owns cross-skill structure (new skill dirs, renames)
@@ -449,6 +449,7 @@ Not a hook: a helper the two push gates source, so what counts as a push of this
 
 ```bash
 # push-match.sh — sourced by security-gate.sh and close-out-gate.sh; not wired as a hook.
+# pushes_default CMD: succeeds when that push updates the default branch.
 # project_push CMD: succeeds when CMD runs `git push` for this project's repository.
 # `git` where a command starts: after a separator or a word that runs the next one, past any VAR=value
 # prefixes and a `srun NAME --`; then `push` as a whole word. A quoted string that contains `push` is masked first, so
@@ -504,13 +505,25 @@ project_push() {
   here=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
   [ "$common" = "$here" ]
 }
+# pushes_default CMD: the push updates the default branch: named as its destination, checked out now, or
+# switched to earlier in the same command (the hook runs before any of it).
+pushes_default() {
+  local def args refs
+  def=$(git -C "${CLAUDE_PROJECT_DIR:-.}" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}
+  args=$(printf '%s\n' "$1" | mask_quoted_push | grep -oE '(^|[[:space:]])push([[:space:]][^;&|]*|$)' | tr -d "\"'")
+  echo "$args" | grep -qE -- "--(all|mirror)|[[:space:]:+](refs/heads/)?(${def:-main|master})([[:space:])}]|\$)" && return 0
+  echo "$1" | grep -qE "git[[:space:]][^;&|]*(checkout|switch)[[:space:]]([^;&|]*[[:space:]])?(${def:-main|master})[[:space:]]*([;&|]|\$)" ||
+    git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qxE "${def:-main|master}" || return 1
+  refs=$(echo "$args" | tr -s '[:space:]' '\n' | grep -vE '^(-.*|push|)$' | tail -n +2)   # what follows the remote
+  [ -z "$refs" ] || echo "$refs" | grep -qxE '\+?HEAD'
+}
 ```
 
 ---
 
 ## § security-gate.sh
 
-Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The gate also runs `scan.py ship-check` beside the slots: every known critical in what would ship, looked up now. It holds only with `--deploys`, which the hook passes for a push to the default branch and a prod deploy, on every machine; a work branch gets the list and goes through, so a fix can land and nothing is stranded on one machine. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`; a critical this push itself cleared or accepted until a date), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) it also asks before a push to the default branch, a pull request merge or a workflow start: there a merge can be the deploy, and GitHub accepts all three from the session's own credentials. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
+Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The gate also runs `scan.py ship-check` beside the slots: every known critical in what would ship, looked up now. It holds only with `--deploys`, which the hook passes for a push to the default branch, a pull request merge from the command line and a prod deploy, on every machine; a work branch gets the list and goes through, so a fix can land and nothing is stranded on one machine. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`; a critical this push itself cleared or accepted until a date), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) it also asks before a push to the default branch, a pull request merge or a workflow start: there a merge can be the deploy, and GitHub accepts all three from the session's own credentials. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
 
 Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"`, `"if": "Bash(srun *)"` and, for merges and workflow starts, `"if": "Bash(gh *)"`, so the hook starts only for a command that may push or merge — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
 
@@ -543,37 +556,30 @@ merges_or_starts() {
   echo "$cmd" | grep -oE "${gh}api[[:space:]][^;&|]*/(pulls/[^/[:space:]]+/(merge|([^/[:space:]]+/)?auto_merge)|merges|dispatches|rerun|rerun-failed-jobs)([^A-Za-z0-9_/-][^;&|]*|\$)" |
     grep -qE "(-X|--method)[[:space:]=]*[\"']?(PUT|POST)|[[:space:]](-f|-F|--field|--raw-field|--input)"
 }
-# pushes_default CMD: the push updates the default branch: named as its destination, checked out now, or
-# switched to earlier in the same command (this hook runs before any of it).
-pushes_default() {
-  local def args refs
-  def=$(git -C "$ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null); def=${def#origin/}
-  args=$(printf '%s\n' "$1" | mask_quoted_push | grep -oE '(^|[[:space:]])push([[:space:]][^;&|]*|$)' | tr -d "\"'")
-  echo "$args" | grep -qE -- "--(all|mirror)|[[:space:]:+](refs/heads/)?(${def:-main|master})([[:space:])}]|\$)" && return 0
-  echo "$1" | grep -qE "git[[:space:]][^;&|]*(checkout|switch)[[:space:]]([^;&|]*[[:space:]])?(${def:-main|master})[[:space:]]*([;&|]|\$)" ||
-    git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null | grep -qxE "${def:-main|master}" || return 1
-  refs=$(echo "$args" | tr -s '[:space:]' '\n' | grep -vE '^(-.*|push|)$' | tail -n +2)   # what follows the remote
-  [ -z "$refs" ] || echo "$refs" | grep -qxE '\+?HEAD'
-}
 NOTE=""; DEPLOYS=""   # DEPLOYS: this reaches the default branch or production, so a known critical holds it
 if [ -n "$CMD" ]; then
-  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && merges_or_starts "$CMD" &&
-    NOTE="Cloud session: this merges on GitHub or starts a workflow, which can deploy. Allow only if you asked for it."
-  PUSH=""
+  PUSH=""; MERGE=""
+  if merges_or_starts "$CMD"; then
+    # A merge puts the branch on the default one, exactly as a push to it does, so the same checks hold it.
+    case "$CMD" in *merge*) MERGE=1; DEPLOYS=--deploys ;; esac
+    [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] &&
+      NOTE="Cloud session: this merges on GitHub or starts a workflow, which can deploy. Allow only if you asked for it."
+  fi
   if . "$(dirname "$0")/push-match.sh" 2>/dev/null; then
     project_push "$CMD" && PUSH=1
   elif echo "$CMD" | grep -qE "git( +-C +[^ ]+)* +push"; then
     echo "Push gate: .claude/hooks/push-match.sh is missing, so no push can be checked — restore it (git checkout -- .claude/hooks/push-match.sh) or re-run /dev-workflow:upgrade." >&2
     exit 2
   fi
-  if [ -z "$PUSH" ]; then
+  if [ -z "$PUSH$MERGE" ]; then
     [ -n "$NOTE" ] && person "$NOTE"
     exit 0
   fi
-  pushes_default "$CMD" && DEPLOYS=--deploys
-  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ -n "$DEPLOYS" ] &&
-    NOTE="${NOTE:+$NOTE
+  if [ -n "$PUSH" ] && pushes_default "$CMD"; then
+    DEPLOYS=--deploys
+    [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && NOTE="${NOTE:+$NOTE
 }Cloud session: this pushes the default branch directly instead of through a pull request. Allow only if you asked for it."
+  fi
   echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && OVERRIDE=1
 elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
   echo "$ARGS" | grep -qiE "target[[:punct:][:space:]]*prod" || exit 0
@@ -581,7 +587,10 @@ elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
 else
   exit 0
 fi
-[ -z "$(git -C "$ROOT" remote 2>/dev/null)" ] && exit 0   # nothing to push to
+if [ -z "$(git -C "$ROOT" remote 2>/dev/null)" ]; then   # nothing to push to
+  [ -n "$NOTE" ] && person "$NOTE"
+  exit 0
+fi
 [ -n "$OVERRIDE" ] && person "Emergency override: push without the security checks (CLOSEOUT_OVERRIDE=1) — allow only if you meant to.${NOTE:+
 $NOTE}"
 OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate $DEPLOYS 2>&1); RC=$?
@@ -694,7 +703,7 @@ exit 0
 
 ## § close-out-gate.sh
 
-Blocks `git push` while commits after the last delivery-log entry touch governed or deploy paths — the iterate lane's teeth: work and commit freely all day, but nothing leaves the machine without one batched close-out (`/tweak` exit, `/wrap`, or the pipeline's pm step, all of which commit a log entry). Emergency override: `CLOSEOUT_OVERRIDE=1 git push …`. It acts only on a push of this project (`push-match.sh`), so its `settings.json` entries carry the three push `if` filters of `security-gate.sh`.
+Blocks `git push` while commits after the last delivery-log entry touch governed or deploy paths — the iterate lane's teeth: work and commit freely all day, but nothing leaves the machine without one batched close-out (`/tweak` exit, `/wrap`, or the pipeline's pm step, all of which commit a log entry). Emergency override: `CLOSEOUT_OVERRIDE=1 git push …`. One push passes without coverage: a checkpoint of an open `/pilot` run, on a work branch that carries the run's record (`.claude/pilot/runs/`), because a task saved only on this machine is lost with it; removing the record closes the run and brings the gate back, and the default branch never has that exception. It acts only on a push of this project (`push-match.sh`), so its `settings.json` entries carry the three push `if` filters of `security-gate.sh`.
 
 ```bash
 #!/bin/bash
@@ -710,6 +719,9 @@ if ! . "$(dirname "$0")/push-match.sh" 2>/dev/null; then
 fi
 project_push "$CMD" || exit 0
 echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && exit 0
+# A checkpoint of an open /pilot run: its record is on this branch, and the run logs each task before it closes it.
+RUN=".claude/pilot/runs/$(git symbolic-ref --short HEAD 2>/dev/null | sed 's/[^A-Za-z0-9._-]/-/g').json"
+git cat-file -e "HEAD:$RUN" 2>/dev/null && ! pushes_default "$CMD" && exit 0
 
 source "$(dirname "$0")/governed-paths.conf"
 [ -z "$GOVERNED_ROOTS" ] && [ -z "$DEPLOY_PATHS" ] && exit 0
@@ -831,7 +843,7 @@ exit 0
 
 ## § pilot-continue.sh
 
-Fires on `Stop`, the end of every main-session turn. A `/pilot` run is a chain of short turns: each dispatches a background agent and ends, and the agent's completion wakes the next. The chain breaks when a turn ends with nothing in flight — measured: the built-in `security-review` skill's instructions make its report the turn's final reply, the orchestrator ran it inline with no agent behind it, and the run sat idle 5½ hours with 10 of 17 tasks left. Claude Code hands this hook what tells the two apart: `background_tasks` (in-flight work, each with a `type`) and `session_crons` (scheduled wake-ups). So it blocks **once** when this session owns `.claude/pilot/running`, no `subagent`, `workflow` or `teammate` task is in flight and no wake-up is scheduled — the turn then continues the mission in place, with no timer and no new session. A `shell` or `monitor` task does not count: a dev stack left running would otherwise switch the hook off for the whole run. It never blocks twice in a row (`stop_hook_active`), so a run that truly cannot proceed still ends — and the reason names the two honest ones: an agent that finished while the turn was busy drops out of `background_tasks` before its result is delivered, which happens only after the turn ends (measured: the continued turn said "not received yet", ended, and the result arrived), and a step only a person can give. It does nothing when either field is absent — an older Claude Code that sends neither is unknown, never idle.
+Fires on `Stop`, the end of every main-session turn. A `/pilot` run is a chain of short turns: each dispatches a background agent and ends, and the agent's completion wakes the next. The chain breaks when a turn ends with nothing in flight — measured: the built-in `security-review` skill's instructions make its report the turn's final reply, the orchestrator ran it inline with no agent behind it, and the run sat idle 5½ hours with 10 of 17 tasks left. Claude Code hands this hook what tells the two apart: `background_tasks` (in-flight work, each with a `type`). So it blocks **once** when this session owns `.claude/pilot/running`, no `subagent`, `workflow` or `teammate` task is in flight and the run's record (`runs.py`) is not paused — the turn then continues the mission in place, with no timer and no new session. A `shell` or `monitor` task does not count: a dev stack left running would otherwise switch the hook off for the whole run. It never blocks twice in a row (`stop_hook_active`), so a run that truly cannot proceed still ends — and the reason names the two honest ones: an agent that finished while the turn was busy drops out of `background_tasks` before its result is delivered, which happens only after the turn ends (measured: the continued turn said "not received yet", ended, and the result arrived), and a step only a person can give. It does nothing when the field is absent — an older Claude Code that sends none is unknown, never idle. A scheduled wake-up does not count: every open run keeps one set for the next reset (`resume.md`), and a cloud session's is not in the hook's input at all.
 
 It also fires on `SessionStart` with matcher `compact`, the moment a compaction finishes. When this session owns the marker it adds one line to the new context: invoke `proceed` on the newest handover, read `.claude/skills/pilot/references/loop.md`, then continue. A compaction re-attaches the skills a session invoked newest first, each cut at 5,000 tokens and all of them together at 25,000; `/pilot` is invoked once, at the start of a run, so on a long run it is the oldest and the first dropped (measured: two live runs carried 20,000 of its 53,000 characters forward, and neither invoked `proceed`). This line does not depend on what was kept.
 
@@ -844,15 +856,20 @@ SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null)
 [ -z "$SESSION_ID" ] && exit 0
 [ "$(sed -n 2p "${CLAUDE_PROJECT_DIR:-.}/.claude/pilot/running" 2>/dev/null)" = "$SESSION_ID" ] || exit 0
 if [ "$(echo "$INPUT" | jq -r '.hook_event_name // empty' 2>/dev/null)" = "SessionStart" ]; then
-  jq -n '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: "This session'"'"'s /pilot run is still open (.claude/pilot/running) and a compaction just ran. Before anything else: invoke the proceed skill on the newest .claude/handovers/ file, read .claude/skills/pilot/references/loop.md, then continue the task list from the next task."}}'
+  jq -n '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: "This session'"'"'s /pilot run is still open (.claude/pilot/running) and a compaction just ran. Before anything else: invoke the proceed skill on the newest .claude/handovers/ file, read .claude/skills/pilot/references/loop.md and resume.md, then continue the task list from the next task."}}'
   exit 0
 fi
 [ "$(echo "$INPUT" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ] && exit 0
-WAKERS=$(echo "$INPUT" | jq -r 'if has("background_tasks") and has("session_crons")
-  then ([.background_tasks[] | select(.type == "subagent" or .type == "workflow" or .type == "teammate")] | length) + (.session_crons | length)
+WAKERS=$(echo "$INPUT" | jq -r 'if has("background_tasks")
+  then [.background_tasks[] | select(.type == "subagent" or .type == "workflow" or .type == "teammate")] | length
   else "unknown" end' 2>/dev/null)
 [ "$WAKERS" = "0" ] || exit 0
-jq -n '{decision: "block", reason: "This session'"'"'s /pilot run is still open (.claude/pilot/running) and nothing is in flight to wake it: no agent, no workflow, no scheduled wake-up. A report is not the end of the run. Continue from the step you are on: push if the push was next, dispatch the next task, or close out per Step 3, which removes the marker. If a Step 2 stop applies, apply it. Two reasons to end the turn again instead: an agent you launched has not returned its result yet (a result that arrived while you were busy is delivered only after the turn ends), or only a person can give the next step; then say which in one line."}'
+# Paused at a limit: the record says until when, and its wake-up is set. Every open run has one set, so a
+# scheduled wake-up alone never means the turn may end.
+cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
+RUN=".claude/pilot/runs/$(git symbolic-ref --short HEAD 2>/dev/null | sed 's/[^A-Za-z0-9._-]/-/g').json"
+[ "$(jq -r --argjson now "$(date +%s)" '.status == "paused" and .until > $now' "$RUN" 2>/dev/null)" = "true" ] && exit 0
+jq -n '{decision: "block", reason: "This session'"'"'s /pilot run is still open (.claude/pilot/running) and nothing is in flight: no agent, no workflow, and the run is not paused. A report is not the end of the run. Continue from the step you are on: push if the push was next, dispatch the next task, or close out per Step 3, which removes the marker. If a Step 2 stop applies, apply it. Two reasons to end the turn again instead: an agent you launched has not returned its result yet (a result that arrived while you were busy is delivered only after the turn ends), or only a person can give the next step; then say which in one line."}'
 exit 0
 ```
 
@@ -890,10 +907,12 @@ if [ "${#CLOUD_SETUP[@]}" -gt 0 ] && [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" 
   for c in "${CLOUD_SETUP[@]}"; do step "$c" || READY=0; done
   [ "$READY" = 1 ] && printf '%s\n' "$WANT" > "$STAMP"
 fi
+# No status line here, so a run hands its usage figures to this script itself (pilot/references/resume.md).
+[ -f "$HOME/.claude/usage-snapshot.sh" ] || { mkdir -p "$HOME/.claude" && cp .claude/skills/pilot/scripts/usage-snapshot.sh "$HOME/.claude/"; } 2>/dev/null
 # A scanner this machine lacks holds the push: say so now, not after the work.
 step "python3 .claude/skills/<PREFIX>-review/scripts/scan.py tools"
 
-MSG="Cloud session: this run ends in a pull request, and deploys and merges nothing on its own (<PREFIX>-deploy, section Cloud session)."
+MSG="Cloud session: this run ends in a pull request, and deploys and merges nothing on its own (<PREFIX>-deploy, section Pull request)."
 [ -n "$FAILED" ] && FAILED="Cloud setup is incomplete. Fix this before running any check:$FAILED" && MSG="$MSG$NL$FAILED"
 jq -n --arg m "$MSG" --arg f "$FAILED" '{hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}} + (if $f == "" then {} else {systemMessage: $f} end)'
 exit 0
@@ -903,16 +922,23 @@ exit 0
 
 ## § scan-due.sh
 
-Fires on `SessionStart` for `startup|resume` — not after a compaction or `/clear`, so it speaks once per session. It starts the advisory watch's refresh, detached, when its record is over a day old, and prints the watch's line when it names a critical — so a critical published overnight reaches you when the session opens, while a project with only non-critical advisories hears about them in `/whats-up` and before each task, not at every start. It prints the same line to you (`systemMessage`) and to the model (`additionalContext`), never blocks or waits on the network, and is silent when nothing is critical or the project has no `watch.py`.
+Fires on `SessionStart` for `startup|resume` — not after a compaction or `/clear`, so it speaks once per session. It starts the advisory watch's refresh, detached, when its record is over a day old, and prints the watch's line when it names a critical — so a critical published overnight reaches you when the session opens, while a project with only non-critical advisories hears about them in `/whats-up` and before each task, not at every start. It prints the same line to you (`systemMessage`) and to the model (`additionalContext`), never blocks, and is silent when there is nothing to say. It also names a `/pilot` run nobody is working on (`runs.py list`, which fetches, for at most ten seconds), so a run whose session died is picked up from whichever machine opens the project next.
 
 ```bash
 #!/bin/bash
-# SessionStart hook — starts the advisory watch's refresh and names a critical advisory.
+# SessionStart hook — starts the advisory watch's refresh, names a critical advisory, and names a /pilot run to continue.
 ROOT="${CLAUDE_PROJECT_DIR:-.}"
 WATCH="$ROOT/.claude/skills/<PREFIX>-review/scripts/watch.py"
-[ -f "$WATCH" ] || exit 0
-(cd "$ROOT" && python3 "$WATCH" refresh --if-older --background >/dev/null 2>&1)
-MSG=$(cd "$ROOT" && python3 "$WATCH" open --line 2>/dev/null | grep ' critical (')
+cd "$ROOT" || exit 0
+MSG=""
+if [ -f "$WATCH" ]; then
+  python3 "$WATCH" refresh --if-older --background >/dev/null 2>&1
+  MSG=$(python3 "$WATCH" open --line 2>/dev/null | grep ' critical (')
+fi
+RUN=$(timeout 10 python3 .claude/skills/pilot/scripts/runs.py list 2>/dev/null | grep -A2 -E '^(mine|free): ' | head -6)
+[ -n "$RUN" ] && MSG="${MSG:+$MSG
+}Unfinished /pilot run, continued by typing /pilot:
+$RUN"
 [ -z "$MSG" ] && exit 0
 jq -n --arg m "$MSG" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $m}}'
 exit 0
@@ -1118,7 +1144,7 @@ Set `autoCompactWindow` to 450,000 tokens on a 1M-context session model, 90,000 
         "matcher": "startup|resume",
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/cloud-start.sh", "timeout": 600 },
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/scan-due.sh", "timeout": 10 }
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/scan-due.sh", "timeout": 20 }
         ]
       },
       {

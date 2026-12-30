@@ -41,6 +41,7 @@ Installs a multi-agent delivery workflow on a new project in five phases: discov
 - `../../shared/tpl-agents.md` — tosk-dev, tosk-qa, tosk-pm, tosk-verify templates
 - `../../shared/tpl-lifecycle.md` — 8 lifecycle skill templates
 - `../../shared/graph.py` — the delivery-graph projector, copied verbatim to `.claude/graph/graph.py`
+- `../../shared/runs.py` + `../../shared/usage-snapshot.sh` — the `/pilot` run record and the usage reader, copied verbatim to `.claude/skills/pilot/scripts/`
 - `../../shared/run-checks.py` — the verification runner/recorder, copied verbatim to `.claude/skills/<PREFIX>-test/scripts/run-checks.py`
 - `../../shared/ship-check/` — the GitHub action and pull request workflow that run the ship check
 - `../../shared/scan.py` + `../../shared/findings.py` + `../../shared/watch.py` — the security slot runner and the advisory watch, copied verbatim to `.claude/skills/<PREFIX>-review/scripts/`
@@ -201,6 +202,7 @@ Create these files (skip if already present, offer to overwrite if stale):
 .claude/skills/<PREFIX>-deploy/SKILL.md       ← from tpl-lifecycle.md § tosk-deploy/SKILL.md
 .claude/skills/<PREFIX>-deploy/references/deploy-config.yaml  ← populated, not a stub — see "Populate deploy-config.yaml" below
 .claude/skills/<PREFIX>-test/SKILL.md       ← also creates references/test-commands.md, sync-checklist.md, custom-tests.md, and custom-tests.yaml (tests: []) — see tpl-lifecycle.md § tosk-test
+.claude/skills/pilot/scripts/{runs.py,usage-snapshot.sh}  ← copy ../../shared/{runs.py,usage-snapshot.sh} VERBATIM; `git add` them, no chmod
 .claude/skills/<PREFIX>-test/scripts/run-checks.py  ← copy ../../shared/run-checks.py VERBATIM — no substitution (it glob-discovers the test skill), so it stays byte-identical across projects; `git add` it, and no chmod (it runs as `python3 …`)
 .claude/skills/<PREFIX>-review/scripts/{scan,findings}.py  ← copy ../../shared/{scan,findings}.py VERBATIM — no substitution (they glob-discover the review skill); `git add` them, no chmod; copy `.claude/graph/graph.py` before any `scan.py` call — scan.py reads its files with graph.py's parsers and stops without them
 .claude/skills/<PREFIX>-skill/SKILL.md
@@ -216,7 +218,7 @@ Create these files (skip if already present, offer to overwrite if stale):
 .claude/skills/code/references/close-out.md   ← from tpl-commands.md § /code — references/close-out.md (the report contract every lane cites)
 .claude/skills/fix/SKILL.md                   ← from tpl-commands.md § /fix (a thin delta over the code skill)
 .claude/skills/pilot/SKILL.md                 ← from tpl-commands.md § /pilot
-.claude/skills/pilot/references/{start,scope,plan,loop,lanes,allowance,verdicts,signal,close-out}.md  ← from tpl-commands.md § /pilot — references/*
+.claude/skills/pilot/references/{start,resume,scope,plan,loop,lanes,allowance,verdicts,signal,close-out}.md  ← from tpl-commands.md § /pilot — references/*
 .claude/skills/tweak/SKILL.md                 ← from tpl-commands.md § /tweak
 .claude/skills/audit/SKILL.md                 ← from tpl-commands.md § /audit
 .claude/skills/revert/SKILL.md                ← from tpl-commands.md § /revert

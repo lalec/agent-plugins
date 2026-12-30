@@ -1,6 +1,6 @@
 # Proposal: finish what was asked, on any machine
 
-**Status:** proposal, 2026-12-30. Only change 4 is built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
+**Status:** proposal, 2026-12-30. Change 4 and the scoping half of change 1 are built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
 
 **Goal.** You give one goal. The run carries it until every item is done or needs something only you can give, and the result is a pull request, not commits on one machine. Where it runs makes no difference to the rules.
 
@@ -23,7 +23,7 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 
 | # | Change | Depends on | Try first |
 |---|---|---|---|
-| 1 | A goal runs to its end | 8, the two branches | one project |
+| 1 | A goal runs to its end | scoping built; the rest needs 3 and 8 | one project |
 | 2 | Ask only what the prompt left open | the two branches | same project |
 | 3 | Pull request from the first task, deploy separate | nothing | a project where merging deploys nothing |
 | 4 | Nothing ships with a known critical vulnerability | built | a project where merging deploys |
@@ -36,29 +36,13 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 
 ### 1. A goal runs to its end
 
-**Today.** `/pilot <goal>` picks the items it can run. An item that needs a decision or a plan becomes a report row, and the person has to start the next command.
+**Built: scoping.** `/pilot` gives every item a goal covers one route, asks the missing decisions once, has the large ones planned, and has no default task cap. The rule is in `CONTRACT.md` under Scope.
 
-**Rule.** Before the loop, every item the goal covers gets exactly one route. None is only listed.
+Left:
 
-| Route | When | What the run does |
-|---|---|---|
-| run | the item is ready | works it as today |
-| decide | one choice is missing | asks it in the opening gate with a recommendation, then runs the item |
-| plan | too big, or several items lead to one risky change | plans it with `/blueprint`, then runs the children |
-| close | it looks finished | re-measures it, closes it on evidence, otherwise returns it to another route |
-| person | needs money, production, credentials, DNS or a machine this one is not | goes in one numbered list of steps for the person |
-
-- **One sitting.** All `decide` questions, and the owned decisions of every `plan` item, are asked together before the first task. Nothing is asked after that, except the irreversible gate that already exists.
-- **No answer.** A reversible choice takes the recommendation, marked `auto-selected on timeout`. An owned decision of a plan stays parked, as `/blueprint` requires today, and the rest of the goal continues.
-- **A switched-off capability is a decision.** If a person turned something off, a run never turns it back on as a side effect of finishing an item.
-- **Closing needs evidence from everywhere the work could be.** One session judged a plan finished because its children were closed on `main`, while another machine held further children nobody had pushed. Change 3 removes the cause. Until then a cloud run reports a plan as `looks finished` and does not close it.
-- **The end.** The run stops at `runnable rows left: 0`, at a budget or allowance stop, or at a safety stop. The default `max_tasks` sizes a batch and no longer ends a typed goal: the run starts the next batch itself. A `--max-tasks` the person typed still ends it.
-
-**Reuse, not a new mechanism.** `/blueprint` already asks its decisions once and has a "Write and run" answer. The run's follow-up rule already works children of a plan it is running. The missing part is the routing step in `pilot/references/plan.md` and the joint question. Claude Code's own `/goal` stays the outer loop for anyone who wants one; a goal should no longer need it. Findings that do not serve the goal are still filed and parked, not worked, because runs that worked everything they found never reached the next goal.
-
-**Across repos.** This stays outside dev-workflow. A session never edits another repo, so one goal over two repos is one session per repo, or a Claude Project that starts one thread per repo (change 6). A `/pilot` whose goal names another repo works its own part and ends with the exact command for the other one.
-
-**Done when** a goal covering ready, undecided, oversized and finished items ends with zero runnable rows and at most one question sitting.
+- **Continuing after a usage limit** on another machine needs change 8. Today a run resumes in its own session, or from the ids in its report.
+- **Closing a plan that looks finished** stays a question until change 3, because children may exist on a machine nobody pushed from.
+- **Across repos** stays outside dev-workflow. A session never edits another repo, so one goal over two repos is one session per repo, or a Claude Project that starts one thread per repo (change 6).
 
 ### 2. Ask only what the prompt left open
 
@@ -191,7 +175,7 @@ The command templates are about 40,500 words, the lifecycle templates 25,300 and
 2. The test in change 6, and the wake-up test in change 8. Neither changes a template.
 3. The preparation above, when the two branches are available.
 4. Changes 7, 3 and 8 together in one project: they rewrite the same rules, and 8 needs the pushes that 3 introduces.
-5. Changes 2 and 1.
+5. Change 2, and what is left of change 1.
 6. Change 5, project by project, when no old branch is left. Then change 9.
 7. Change 10.
 
@@ -209,7 +193,6 @@ Each has a recommendation, which stands unless changed.
 | May an unattended run start when usage cannot be read? | Yes, when it carries `--max-tasks`. |
 | May a run continue by itself after a reset? | Yes. It continues work already approved, and change 4 guards what ships. |
 | Does a critical stop a deploy that has nothing to do with it? | Yes, unless a person approved an exception with an end date. |
-| Does a typed goal continue past the default `max_tasks`? | Yes. Budget, allowance and safety stops still end it. |
 
 ## Not proposed
 

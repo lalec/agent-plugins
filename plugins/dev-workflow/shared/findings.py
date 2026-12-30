@@ -7,7 +7,10 @@ no secret value and no author data ever leaves the tool's own output file.
 """
 import hashlib
 import json
+import math
 import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "unrated": 0}
@@ -22,6 +25,57 @@ def score_to_severity(score) -> str:
     except (TypeError, ValueError):
         return "unrated"
     return "critical" if s >= 9 else "high" if s >= 7 else "medium" if s >= 4 else "low" if s > 0 else "unrated"
+
+
+NAMED = {"CRITICAL": "critical", "HIGH": "high", "MODERATE": "medium", "MEDIUM": "medium", "LOW": "low"}
+OSV = "https://api.osv.dev/v1/vulns/"
+
+
+def cvss3(vector: str) -> float | None:
+    """Base score of a CVSS 3.x vector, per the FIRST specification § 7.1; None for any other vector."""
+    m = dict(p.split(":", 1) for p in vector.split("/") if ":" in p)
+    if not m.pop("CVSS", "").startswith("3."):
+        return None
+    try:
+        wide = m["S"] == "C"
+        cia = [{"H": 0.56, "L": 0.22, "N": 0.0}[m[k]] for k in "CIA"]
+        iss = 1 - (1 - cia[0]) * (1 - cia[1]) * (1 - cia[2])
+        impact = 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15 if wide else 6.42 * iss
+        ease = 8.22 * {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}[m["AV"]] * {"L": 0.77, "H": 0.44}[m["AC"]] * {
+            "N": 0.85, "L": 0.68 if wide else 0.62, "H": 0.5 if wide else 0.27}[m["PR"]] * {"N": 0.85, "R": 0.62}[m["UI"]]
+    except KeyError:
+        return None
+    if impact <= 0:
+        return 0.0
+    n = round(min((1.08 if wide else 1) * (impact + ease), 10) * 100000)
+    return n / 100000 if n % 10000 == 0 else (math.floor(n / 10000) + 1) / 10
+
+
+def stated(vuln: dict) -> str:
+    """The severity an OSV record states itself, as a word or a CVSS 3 vector."""
+    named = NAMED.get(str((vuln.get("database_specific") or {}).get("severity", "")).upper())
+    scores = [s for s in (cvss3(str(v.get("score", ""))) for v in vuln.get("severity") or []) if s]
+    return named or (score_to_severity(max(scores)) if scores else "unrated")
+
+
+def _record(i: str) -> dict:
+    try:
+        with urllib.request.urlopen(OSV + i, timeout=10) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return {}
+
+
+def rate(found: list[dict]) -> list[dict]:
+    """An advisory its own database left unrated, a distribution's mostly, takes the highest severity stated
+    under its aliases and upstream ids. One nobody rated, or that could not be looked up, stays unrated."""
+    todo = [f for f in found if f["severity"] == "unrated" and f["dep"]]
+    ids = sorted({i for f in todo for i in f["dep"].get("related") or f["dep"]["aliases"]})
+    with ThreadPoolExecutor(8) as pool:
+        got = dict(zip(ids, map(stated, pool.map(_record, ids))))
+    for f in todo:
+        f["severity"] = max((got[i] for i in f["dep"].get("related") or f["dep"]["aliases"]), key=RANK.get, default="unrated")
+    return found
 
 
 def _rel(uri: str, root: Path) -> str:
@@ -109,9 +163,15 @@ def read_osv(data: dict, slot: str, root: Path) -> list[dict]:
                 # The group's fix is the version that fixes every alias; any alias with none → no fix.
                 fixes = [_fix(vulns[i], name, ver) for i in ids if i in vulns]
                 fix = max(fixes, key=_vkey) if fixes and all(fixes) else None
-                out.append(_finding(slot, ids[0], file, 0, score_to_severity(g.get("max_severity")),
+                severity = score_to_severity(g.get("max_severity"))
+                if severity == "unrated":
+                    severity = max((stated(vulns.get(i, {})) for i in ids), key=RANK.get)
+                if any(i.startswith("MAL-") for i in ids):
+                    severity = "critical"  # the package itself is malicious; these records carry no score
+                related = sorted({x for i in ids for x in [i, *vulns.get(i, {}).get("aliases", []), *vulns.get(i, {}).get("upstream", [])]})
+                out.append(_finding(slot, ids[0], file, 0, severity,
                                     cwe, f"{name}@{ver}", {"id": ids[0], "package": name, "version": ver,
-                                                           "aliases": ids, "fixed": fix}))
+                                                           "aliases": ids, "fixed": fix, "related": related}))
     return out
 
 

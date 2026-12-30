@@ -1,6 +1,6 @@
 # Proposal: finish what was asked, on any machine
 
-**Status:** proposal, 2026-12-30. Nothing here is built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
+**Status:** proposal, 2026-12-30. Only change 4 is built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
 
 **Goal.** You give one goal. The run carries it until every item is done or needs something only you can give, and the result is a pull request, not commits on one machine. Where it runs makes no difference to the rules.
 
@@ -26,7 +26,7 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 | 1 | A goal runs to its end | 8, the two branches | one project |
 | 2 | Ask only what the prompt left open | the two branches | same project |
 | 3 | Pull request from the first task, deploy separate | nothing | a project where merging deploys nothing |
-| 4 | Nothing ships with a known critical vulnerability | nothing | **first of all** |
+| 4 | Nothing ships with a known critical vulnerability | built | a project where merging deploys |
 | 5 | One file per log entry, roadmap item and check | all project branches merged | one project |
 | 6 | Hooks that also run in Claude Projects | a test, below | a scratch repo |
 | 7 | One workflow on any machine | the two branches | one project |
@@ -88,33 +88,7 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 
 ### 4. Nothing ships with a known critical vulnerability
 
-**Today.** Three cases were reproduced against `scan.py gate` with a stub scanner that reports one critical advisory. All three pass, exit 0. The verdict code never looks at which machine it is on, and the first case was also run with `CLAUDE_CODE_REMOTE=true`: same result.
-
-| Case | What the gate did |
-|---|---|
-| Critical published, the push touches no dependency file | never started the scanner |
-| Critical in a package that was already there | scanned, found it, let it through |
-| Commit scanned clean, critical published afterwards | reused the old result |
-
-The first two are deliberate: an advisory with nothing to do with a change should not block that change. That is right for a work branch and wrong for a deploy. On top of that, a merge on GitHub runs no hook at all, and in several projects the merge is the deploy.
-
-**Rule.** One command, `scan.py ship-check`, gives one verdict from three places. It looks up every package that would ship, live, whatever the diff touched. Package lists may be cached; answers may not.
-
-| Where | On a critical |
-|---|---|
-| The push hook, on a work branch | reports it and lets the push through, so a fix can land and work is not lost |
-| A check on every pull request | fails |
-| The deploy itself, after the build and before anything goes live | **stops. This one decides**, because a green pull request goes stale |
-
-- **Two things clear a critical:** a `not_affected` statement with its reason, or an exception a person approved with a reason and an end date. A filed roadmap item does not. An agent clearing one is a signal a person must accept, as today.
-- **An advisory with no rating** is looked up through its aliases. Still unrated: it needs a decision.
-- **No answer is a no at the deploy.** Scanner missing, timeout or database unreachable: held.
-- **Every deploy route,** derived from `deploy-config.yaml`: CI, a manual workflow start, a script, the deploy skill. In CI the rules and exceptions are read from the default branch, not from the pull request.
-- **The same workflow runs the project's lint, type and unit test commands.** Read-only permissions, actions pinned to a commit, no secrets, never `pull_request_target`. A project with a reusable test workflow gets a trigger, not a second workflow. Tests that need a network, an emulator or a paid service are left out by name.
-- **Turning it on.** Upgrade lists today's criticals before the hold is active. A person then makes the check required in GitHub's settings; a run cannot.
-- **What it does not cover:** a critical published after a deploy is already live. It shows at the next session or push.
-
-**Done when** these cases give the same verdict with `CLAUDE_CODE_REMOTE` set and unset: the three above are held at the deploy; `not_affected` passes; an expired exception, a filed item and an unreachable database are held; a push that fixes one of two criticals on a work branch goes through; and a check that was green before the critical was published does not let the deploy run.
+**Built.** The rule is in `CONTRACT.md` under Ship check, and `tests/ship-check-cases.sh` holds the cases. Not in it: running a project's lint, type and unit tests on each pull request. That can be added beside the same workflow, with the commands the project's skills declare, read-only permissions and no secrets. Tests that need a network, an emulator or a paid service are left out by name.
 
 ### 5. One file per log entry, roadmap item and check
 
@@ -213,7 +187,7 @@ The command templates are about 40,500 words, the lifecycle templates 25,300 and
 
 ## Order
 
-1. **Change 4, now.** It is mostly `scan.py` and one new workflow, which the two unpushed branches do not touch by their notes. The hook and skill text it needs is kept small for that reason.
+1. Change 4 is built. Upgrade one project, clear the criticals it lists, then upgrade the others.
 2. The test in change 6, and the wake-up test in change 8. Neither changes a template.
 3. The preparation above, when the two branches are available.
 4. Changes 7, 3 and 8 together in one project: they rewrite the same rules, and 8 needs the pushes that 3 introduces.

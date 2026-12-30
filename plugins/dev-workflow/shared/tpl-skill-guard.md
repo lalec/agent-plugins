@@ -510,7 +510,7 @@ project_push() {
 
 ## § security-gate.sh
 
-Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) it also asks before a push to the default branch, a pull request merge or a workflow start: there a merge can be the deploy, and GitHub accepts all three from the session's own credentials. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
+Blocks a `git push`, and a `<PREFIX>-deploy` call with `target=prod`, until the security slots have run on everything about to ship and every finding has a decision — so a scan cannot be skipped by forgetting it. The hook runs `<PREFIX>-review/scripts/scan.py gate`, which reuses a ship run of each tool slot that already covers `origin/HEAD..HEAD`, runs the missing ones in parallel, and exits 2 while a slot errored twice, a new finding has no `vex.yaml` statement, a finding that holds is open, or a code flaw marked `fixed` has no replay test whose last recorded run passed. What is new and what holds is decided in `scan.py` and `<PREFIX>-review/references/security-review.md`, not here. The gate also runs `scan.py ship-check` beside the slots: every known critical in what would ship, looked up now. It holds only with `--deploys`, which the hook passes for a push to the default branch and a prod deploy, on every machine; a work branch gets the list and goes through, so a fix can land and nothing is stranded on one machine. The hook checks that every finding has a decision, never that the decision is right — so what no rule can settle goes to a person: `scan.py gate` exits 3 on a **signal** (a change to the slots, the path map, the baseline, the review scripts, the hooks or `settings.json`; a new in-source suppression; text aimed at an AI reviewer; a new finding this push itself decided `not_affected`; a critical this push itself cleared or accepted until a date), and the hook answers `ask`, so Claude Code puts the question to the user and the model cannot answer it (tested on Claude Code 2.1.337: the question appears in bypass-permissions mode too; headless `claude -p` refuses instead). Inside a `/pilot` run in this session, or when `CLAUDE_CODE_SESSION_ATTENDED` is not `1`, nobody is there to answer, so the hook holds the push and the run reports each signal as needing the user. The gate reads the slots, the path map and the baseline as they are at `origin/HEAD`, so a change cannot rewrite the rules it is judged by. A project with no remote passes — there is nothing to push to. In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) it also asks before a push to the default branch, a pull request merge or a workflow start: there a merge can be the deploy, and GitHub accepts all three from the session's own credentials. `CLOSEOUT_OVERRIDE=1 git push …` skips the checks for a push only, and only with the same yes from the user — held like a signal where nobody can give it; a prod deploy has no override.
 
 Its `settings.json` Bash entries carry `"if": "Bash(git push*)"`, `"if": "Bash(git -C * push*)"`, `"if": "Bash(srun *)"` and, for merges and workflow starts, `"if": "Bash(gh *)"`, so the hook starts only for a command that may push or merge — the second catches `git -C <dir> push` and the third `srun NAME -- git push`, both of which the first misses (tested on Claude Code 2.1.330: `Bash(srun *)` fires on `srun …`, `cd … && srun …` and `X=1 srun …`, and not on a quoted mention). The filters let through commands that only mention a push or run another `srun` command; `push-match.sh` then passes those. A push spelt another way (`env`, a full path to git, `sh -c`) is not covered: the gate stops a session that forgot the checks, not one avoiding them. Dropping the filters would not change that, and it would run both gates on every Bash call — measured at about 85 ms each. Each carries `"onFailure": "block"`, so a crash or a timeout blocks the push instead of letting it through (Claude Code lets a failed hook's call proceed otherwise); `scan.py` keeps a slot's two tries under the 600-second timeout. The Skill entry has no `onFailure`, so a broken hook cannot block every skill. It cannot be narrowed to the deploy skill instead: tested on Claude Code 2.1.327, an `if` of `Skill(<name>)` never fires, and only `Skill(*)` or a bare `Skill` does, for every skill. Callers therefore run § Before ship before a prod deploy call, since this hook runs before the deploy skill loads.
 
@@ -555,7 +555,7 @@ pushes_default() {
   refs=$(echo "$args" | tr -s '[:space:]' '\n' | grep -vE '^(-.*|push|)$' | tail -n +2)   # what follows the remote
   [ -z "$refs" ] || echo "$refs" | grep -qxE '\+?HEAD'
 }
-NOTE=""
+NOTE=""; DEPLOYS=""   # DEPLOYS: this reaches the default branch or production, so a known critical holds it
 if [ -n "$CMD" ]; then
   [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && merges_or_starts "$CMD" &&
     NOTE="Cloud session: this merges on GitHub or starts a workflow, which can deploy. Allow only if you asked for it."
@@ -570,21 +570,27 @@ if [ -n "$CMD" ]; then
     [ -n "$NOTE" ] && person "$NOTE"
     exit 0
   fi
-  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && pushes_default "$CMD" &&
+  pushes_default "$CMD" && DEPLOYS=--deploys
+  [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ -n "$DEPLOYS" ] &&
     NOTE="${NOTE:+$NOTE
 }Cloud session: this pushes the default branch directly instead of through a pull request. Allow only if you asked for it."
   echo "$CMD" | grep -qE "CLOSEOUT_OVERRIDE=1" && OVERRIDE=1
 elif [ "$SKILL" = "<PREFIX>-deploy" ]; then
   echo "$ARGS" | grep -qiE "target[[:punct:][:space:]]*prod" || exit 0
+  DEPLOYS=--deploys
 else
   exit 0
 fi
 [ -z "$(git -C "$ROOT" remote 2>/dev/null)" ] && exit 0   # nothing to push to
 [ -n "$OVERRIDE" ] && person "Emergency override: push without the security checks (CLOSEOUT_OVERRIDE=1) — allow only if you meant to.${NOTE:+
 $NOTE}"
-OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate 2>&1); RC=$?
+OUT=$(cd "$ROOT" && python3 .claude/skills/<PREFIX>-review/scripts/scan.py gate $DEPLOYS 2>&1); RC=$?
 if [ "$RC" -eq 0 ]; then
   [ -n "$NOTE" ] && person "$NOTE"
+  # A work branch goes through with a known critical on it, but never silently.
+  if printf '%s\n' "$OUT" | grep -q 'This branch may still be pushed'; then
+    jq -n --arg m "$(printf '%s\n' "$OUT" | sed -n '/^ship check:/,$p' | head -40)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $m}}'
+  fi
   exit 0
 fi
 [ "$RC" -eq 3 ] && person "Security signals only you can accept — read each, then allow or refuse:
@@ -884,6 +890,8 @@ if [ "${#CLOUD_SETUP[@]}" -gt 0 ] && [ "$(cat "$STAMP" 2>/dev/null)" != "$WANT" 
   for c in "${CLOUD_SETUP[@]}"; do step "$c" || READY=0; done
   [ "$READY" = 1 ] && printf '%s\n' "$WANT" > "$STAMP"
 fi
+# A scanner this machine lacks holds the push: say so now, not after the work.
+step "python3 .claude/skills/<PREFIX>-review/scripts/scan.py tools"
 
 MSG="Cloud session: this run ends in a pull request, and deploys and merges nothing on its own (<PREFIX>-deploy, section Cloud session)."
 [ -n "$FAILED" ] && FAILED="Cloud setup is incomplete. Fix this before running any check:$FAILED" && MSG="$MSG$NL$FAILED"

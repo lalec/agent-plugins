@@ -30,6 +30,7 @@ Installs a multi-agent delivery workflow on a new project in five phases: discov
 - `.claude/hooks/scan-due.sh` — SessionStart: refreshes the advisory watch in the background and names a critical advisory, so one published overnight is in front of you when the session opens
 - `.claude/graph/graph.py` — delivery-graph projector + query engine (copied verbatim from `../../shared/graph.py`); `edges.jsonl` is generated and gitignored
 - `.claude/skills/<PREFIX>-test/scripts/run-checks.py` — batched execution of resolved Integration commands and `last:` recording for every type (copied verbatim from `../../shared/run-checks.py`); returns observations, never verdicts
+- `.github/actions/ship-check/` + `.github/workflows/ship-check.yml`, and one step in each prod deploy workflow — nothing goes live with a known critical vulnerability (GitHub remotes only)
 - `.claude/skills/<PREFIX>-review/scripts/scan.py` + `findings.py` + `watch.py` — the security slot runner and the advisory watch: runs the `scanners.yaml` tools a moment calls for in parallel, reads their output, and decides what is new and what holds (copied verbatim from `../../shared/`); the model decides each finding, never this script
 - `.srun.json` — written by the `srun:setup` skill (the srun plugin, installed with this one as a dependency): the project's `namespace` (from the repo folder name), so its secrets get their own store ids, and the list of secret NAMES, with the store that holds them when the project names one — never values. Agents use a secret by NAME and never see its value
 - `~/.claude/usage-snapshot.sh` — **outside the repo, opt-in** (Phase 3 Step 5): wraps the status line so a run can read the account's remaining allowance, writing one file per session under `~/.claude/usage/` and aggregating them on `--read`. Account-scoped, so one machine needs it once
@@ -41,6 +42,7 @@ Installs a multi-agent delivery workflow on a new project in five phases: discov
 - `../../shared/tpl-lifecycle.md` — 8 lifecycle skill templates
 - `../../shared/graph.py` — the delivery-graph projector, copied verbatim to `.claude/graph/graph.py`
 - `../../shared/run-checks.py` — the verification runner/recorder, copied verbatim to `.claude/skills/<PREFIX>-test/scripts/run-checks.py`
+- `../../shared/ship-check/` — the GitHub action and pull request workflow that run the ship check
 - `../../shared/scan.py` + `../../shared/findings.py` + `../../shared/watch.py` — the security slot runner and the advisory watch, copied verbatim to `.claude/skills/<PREFIX>-review/scripts/`
 - `../../shared/usage-snapshot.sh` — the status-line allowance tee, copied verbatim to `~/.claude/usage-snapshot.sh` (opt-in, Phase 3 Step 5)
 - `../../shared/tpl-skill-guard.md` — all hook templates + governed-paths.conf + settings.json
@@ -274,6 +276,10 @@ Create `references/voice.md` from the same section's stub. `§ Rules` ships as w
 If the project has no deploy mechanism at all (no IaC/CI/CD/Build/Deployment categories AND no local run command anywhere), still create the file with an empty `components: {}` map and a leading comment `# No deploy mechanism detected at install time — invoke <PREFIX>-skill to add components and envs when the project gains a deploy story.` This keeps the contract uniform and lets the deploy skill no-op cleanly.
 
 **`billing:` and the `PAID_*` declarations are derived here too, never asked** — `billing.budget_check` per `tpl-domain-skill.md § deploy-config.yaml schema`, the `PAID_*` values per `tpl-skill-guard.md § How to generate governed-paths.conf` (written in Phase 3b). Run `<PREFIX>-deploy § Budget check` once the skill exists and report its line.
+
+### Add the ship check on GitHub
+
+After `deploy-config.yaml` and `scanners.yaml` are written, follow `../../shared/tpl-lifecycle.md`'s **The ship check on GitHub**. The deploy workflow edits are named in the same confirmation as the yaml.
 
 ### Pin critical packages and add the start-up check
 

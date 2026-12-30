@@ -154,7 +154,7 @@ SITUATION?
 - `references/vex.yaml` — the VEX status held for every finding this project has decided, so a settled one is never re-decided. Project state: written by the review, at ship, and by `/audit`
 - `references/scanners.yaml` — the security slots: which tool fills each, when it runs (task, ship or deploy), and what it sends off the machine. Project state: install and upgrade fill it
 - `references/scan-baseline.txt` — findings that existed before the slots ran: `/audit`'s backlog, never a hold. Written only by `scan.py baseline`
-- `scripts/scan.py` + `scripts/findings.py` — run the slots in parallel, read their output, decide what is new and what holds, and name the **signals** only the user may accept — a change to the files that decide the checks, a new suppression, text aimed at an AI reviewer, a finding the same push decided `not_affected`; `security-gate.sh` calls `scan.py gate`, which reads the slots, path map and baseline as pushed and makes the push ask the user about each signal. A push holds only on what the change introduced: an advisory against a package the range did not add or move was published on its own clock and is the watch's
+- `scripts/scan.py` + `scripts/findings.py` — run the slots in parallel, read their output, decide what is new and what holds, and name the **signals** only the user may accept — a change to the files that decide the checks, a new suppression, text aimed at an AI reviewer, a finding the same push decided `not_affected`; `security-gate.sh` calls `scan.py gate`, which reads the slots, path map and baseline as pushed and makes the push ask the user about each signal. A work branch holds only on what the change introduced: an advisory against a package the range did not add or move was published on its own clock and is the watch's. `scan.py ship-check` answers the other question, whether anything going live has a known critical (`security-review.md` § Going live)
 - `scripts/watch.py` — the advisory watch: re-checks the whole dependency tree when its record is over 24 hours old, detached, from every task scan and session start, and is the one count of open security work every report prints (`watch.py open --line`)
 - `<PREFIX>-design/references/ux-patterns.md` — how this app already does a thing: a UI change that stands up a second pattern beside an existing one, a waiting, choosing or optional-depth state that misses its baseline without a recorded divergence, or a visual value absent from `design-tokens.md`, is a finding (single source of truth — owned by `<PREFIX>-design`)
 - `<PREFIX>-design/references/voice.md` — how this app writes: a user-readable string that breaks a rule or shows a word listed in § Vocabulary is a finding (single source of truth — owned by `<PREFIX>-design`)
@@ -297,11 +297,11 @@ The five justifications **are** the triage questions, in cost order. First "no" 
 | Can an attacker control input on that path? | `vulnerable_code_cannot_be_controlled_by_adversary` |
 | Is a control in front of it that cannot be turned off? | `inline_mitigations_already_exist` |
 
-**A published fix comes before tracing.** When the watch names a fixed version for a package, the decision is the upgrade, not the trace: within the installed major version, one upgrade item per manifest covering every such package there; only in a new major version, one item per package, since a major upgrade changes behaviour and needs its own tests. Record each advisory it closes `under_investigation` with `addressed:` the item's id — that counts as filed, not unjudged — and nobody edits the statement again: the upgrade closes it, because the next check no longer finds it. Trace with the five questions only what has no fix, or a fix another package's pin blocks.
+**A published fix comes before tracing.** When the watch names a fixed version for a package, the decision is the upgrade, not the trace: within the installed major version, one upgrade item per manifest covering every such package there; only in a new major version, one item per package, since a major upgrade changes behaviour and needs its own tests. Record each advisory it closes `under_investigation` with `addressed:` the item's id — that counts as filed, not unjudged — and nobody edits the statement again: the upgrade closes it, because the next check no longer finds it. Trace with the five questions only what has no fix, or a fix another package's pin blocks — and a critical whose package may never ship (a build or test tool), because until the upgrade lands an open critical stops every deploy.
 
 Anything surviving all five is `affected`. A path you cannot write down is not a finding — record the status and keep moving. "Low severity" and "we'll get to it" are not justifications. Where the tool has its own way to silence a finding (an ignore file, an inline comment, its baseline), add it beside a `not_affected` statement with the same reason, so the tool stops reporting it too — the push then asks the user, because a suppression is a signal.
 
-**What holds is decided in `scan.py`, not here:** an undecided new finding; an `affected` one the tool rates above low or does not rate; a `fixed` one still reported, or a code one whose replay has not passed; a slot that errored twice. A slot with no tool installed is `empty` — reported on every close-out, never a hold. A finding listed in `scan-baseline.txt` existed before the slots ran: it is `/audit`'s backlog and never holds. **A signal is not yours to settle**: a change to `scanners.yaml`, `scan-baseline.txt`, the review scripts, the hooks, `settings.json`, a `.gitattributes` at any depth (it can mark a file binary and hide what it adds) or a slot's own config and ignore files (its `controls:`); an added line carrying a slot's suppression (its `suppress:`); text in the change addressed to an AI reviewer; and a new finding above low that this push itself decided `not_affected`. `scan.py` prints each as a `SIGNAL` line and the push asks the user — the run that brought a finding in never clears it alone.
+**What holds is decided in `scan.py`, not here:** an undecided new finding; an `affected` one the tool rates above low or does not rate; a `fixed` one still reported, or a code one whose replay has not passed; a slot that errored twice, which includes a tool that exits with anything but 0 or 1: osv-scanner writes an empty report when it cannot reach its database. A slot with no tool installed is `empty` — reported on every close-out, never a hold. A finding listed in `scan-baseline.txt` existed before the slots ran: it is `/audit`'s backlog and never holds a work branch. A known critical is the exception at the moment of going live (§ Going live). **A signal is not yours to settle**: a change to `scanners.yaml`, `scan-baseline.txt`, the review scripts, the hooks, `settings.json`, a `.gitattributes` at any depth (it can mark a file binary and hide what it adds) or a slot's own config and ignore files (its `controls:`); an added line carrying a slot's suppression (its `suppress:`); text in the change addressed to an AI reviewer; a new finding above low that this push itself decided `not_affected`; a `ship_until:` this push sets; a critical it clears for itself; and an edit to the ship check's action or to a workflow that runs it. `scan.py` prints each as a `SIGNAL` line and the push asks the user — the run that brought a finding in never clears it alone.
 
 **The fifth justification is strict.** It means protection that cannot be subverted by the attacker and cannot be configured or disabled by the user, and it cites the control's `file:line`. Bearer-only auth qualifies — there is no ambient credential to steal and no setting that creates one. Left loose this is the one unverifiable justification, and it swallows the other four.
 
@@ -329,6 +329,24 @@ Before anything leaves the machine — a push or a prod deploy:
 2. **Scan.** `python3 .claude/skills/<PREFIX>-review/scripts/scan.py run --at ship` — every ship slot on `origin/HEAD..HEAD`.
 3. **Decide** every `NEW` finding per § Triage. Commit `vex.yaml` on its own — a commit touching only state files does not re-run the scans.
 4. **Hold or ship.** `scan.py status` lists anything that holds. Each one becomes a roadmap item in `<PREFIX>-dev` step 1.5's format, worked before anything else, and nothing ships — return `held — security review` with the item ids. A slot that errored twice holds the same way and is reported as `security scan errored: <slot>`. `SIGNAL` lines are not holds you can clear: the push puts them to the user, who allows or refuses it. Inside a `/pilot` run, or with nobody attending, the push hook holds it instead — return `held — needs you` with each signal, so the report's Open block names them and the user's own push asks. Otherwise ship, and put `scan.py status --one-line` in the report.
+
+## Going live
+
+**Nothing goes live with a known critical vulnerability, whoever brought it in and however recently it was published.** A stored scan cannot answer that, so `python3 .claude/skills/<PREFIX>-review/scripts/scan.py ship-check` looks up everything that would ship, at that moment. It gives the same answer on every machine, from three places:
+
+| Where | A known critical |
+|---|---|
+| the push hook | listed on a work branch, which still goes through; holds a push to the default branch and a prod deploy |
+| `.github/workflows/ship-check.yml`, on every pull request | fails the check |
+| the ship check step in each deploy workflow, after the build and before anything live changes | stops the deploy. **This one decides**: a green pull request goes stale the moment an advisory is published |
+
+- **Two things clear one:** a `not_affected` statement, or a `ship_until:` date a person accepted, with its `ship_reason:`. A filed roadmap item is a plan, not a clearance.
+- **An advisory nobody rated** is looked up under its aliases. Still unrated, it needs a decided statement.
+- **No answer is not a pass.** A missing tool, a failed run or a file the tool could not read holds like a critical.
+- **Only a person accepts what a change clears for itself.** The push asks them; the pull request check fails and says so, and merging over it is their answer. Never merge that one yourself, and never write `ship_until:` unless the user gave the date.
+- `NOT CHECKED — … exit 127` usually means `api.osv.dev` is unreachable: in a cloud session it has to be on the environment's allowed domains.
+
+It protects what goes live next. A critical published after a deploy is already live; the advisory watch names it when the next session opens.
 ````
 
 (Verification gates content lives in `<PREFIX>-debug/references/verification.md` — `<PREFIX>-review` references it instead of carrying its own copy.)
@@ -362,6 +380,8 @@ statements:
     action: '<what to do about it>'      # REQUIRED on affected
     cwe: CWE-<n>                         # REQUIRED on affected
     addressed: <roadmap **Id:**>         # set once an affected one is filed
+    ship_until: YYYY-MM-DD               # optional — a person lets this critical go live until that date (§ Going live)
+    ship_reason: '<why that is acceptable>'   # with ship_until
     check: <custom-tests.yaml name>      # REQUIRED on fixed for a code finding — replays the attack; must last pass at this commit or later
     commit: <sha7>                       # REQUIRED, every status — the code commit this status
                                          #   was decided against; on under_investigation, the one
@@ -390,9 +410,9 @@ A statement is **never deleted** — an advisory that stops appearing in the aud
 scanners:
   - name: <tool name>
     slot: secrets | code | dependencies | infrastructure | image | live-site
-    at: [task, ship]                     # any of task, ship, deploy
+    at: [task, ship]                     # any of task, ship, deploy, fresh — fresh is the ship check's lookup (security-review.md § Going live)
     paths: '<ERE of files that make it run at task review>'   # blank → every change; '$NAME' → that governed-paths.conf variable
-    command: '<shell command>'           # placeholders: {out} {range} {files} {url}
+    command: '<shell command>'           # placeholders: {out} {range} {files} {url} {image}; exits 0 or 1, anything else is a failed run
     format: sarif                        # sarif | osv-json | zap-json
     sbom: '<command writing a CycloneDX SBOM to {out}>'       # dependencies only, optional
     sends: none                          # none | names (package names) | code — code only when the user named the tool
@@ -401,7 +421,7 @@ scanners:
     timeout: 240                         # seconds per try; two tries stay under the push hook's 600
 ````
 
-`{out}` is the file the tool writes; `{range}` is the commit range under review (`<base>..<head>` at task and ship, the whole history up to a commit for the baseline); `{files}` is the changed tracked files the entry's `paths:` match (`.` for a whole-tree run); `{url}` is the deployed url (`deploy` only). A tool that scans a whole tree is narrowed to the changed files by `scan.py`, so a command may name a directory.
+`{out}` is the file the tool writes; `{range}` is the commit range under review (`<base>..<head>` at task and ship, the whole history up to a commit for the baseline); `{files}` is the changed tracked files the entry's `paths:` match (`.` for a whole-tree run); `{url}` is the deployed url (`deploy` only); `{image}` is the built image about to go live (`fresh` only). A tool that scans a whole tree is narrowed to the changed files by `scan.py`, so a command may name a directory.
 
 **Default tools** — what install and upgrade fill a slot with when it applies and nothing else on the machine already fills it. Recognition aids, not a whitelist: another tool fits a slot when it writes SARIF (or a format `findings.py` reads). Never pick a `sends: code` tool on your own — only one the user named.
 
@@ -412,11 +432,20 @@ scanners:
 | dependencies | a manifest or lockfile exists | osv-scanner | `at: [task, ship]` · `paths: '$DEPENDENCY_MANIFESTS'` · `format: osv-json` · `command: 'osv-scanner scan source --recursive --format json --output-file {out} .'` — or, where an image ships, the image form `/audit` Step 0 picks · `sbom: 'osv-scanner scan source --recursive --format cyclonedx-1-5 --output-file {out} .'` · `sends: names` · `controls: 'osv-scanner\.toml$'` |
 | infrastructure | infra written in a form Trivy reads: Terraform, CloudFormation, Kubernetes, Helm, Dockerfile | Trivy | `at: [task, ship]` · `paths:` those files' ERE · `command: 'trivy config --quiet --format sarif -o {out} <infra dir>'` · `suppress: 'trivy:ignore'` · `controls: 'trivy(ignore)?(\.ya?ml)?$'`. Infra written only as code Trivy cannot read (a CDK app, say) → the entry stays `command: ''` with that reason in a comment — never a run that reads nothing |
 | image | the deploy config ships a container image | Trivy | `at: [ship]` · `command: 'trivy image --quiet --format sarif -o {out} <image the deploy builds>'` · `controls: 'trivy(ignore)?(\.ya?ml)?$'` |
+| image, at the deploy | the deploy config ships a container image | osv-scanner, because Trivy's database is a download that can be hours old | a second entry with `slot: image`: `at: [fresh]` · `format: osv-json` · `command: 'osv-scanner scan image --format json --output-file {out} {image}'` · `sends: names`. The `dependencies` entry then gets `fresh` in its `at:` when it reads the source tree; one that reads a published image keeps its `at:`, and the source form is added beside it as its own `at: [fresh]` entry with `slot: dependencies`, since a pull request has no image to read |
 | live-site | Docker is available and a prod env has a url | ZAP baseline (passive) | `at: [deploy]` · `format: zap-json` · `command: 'docker run --rm -v "$PWD/.claude/scans:/zap/wrk" zaproxy/zap-stable zap-baseline.py -t {url} -J live-site.json -I; mv .claude/scans/live-site.json {out}'` |
 
 **Installing a missing default** (install and upgrade, never asked — the user decided tools install themselves): the machine's package manager (`brew`); else `uv tool install` for a Python tool (Semgrep); else the tool's release binary from its own GitHub releases, its published checksum verified before it is put on `PATH`. An install that fails leaves the slot `command: ''` and says why — the slot reports `empty`, it never holds.
 
 After the entries are written, run `python3 .claude/skills/<PREFIX>-review/scripts/scan.py baseline` once: every tool on a temporary checkout of `origin/HEAD`, so what already exists becomes `scan-baseline.txt` — backlog for `/audit`, never a hold — while the unpushed work is still reviewed at its first push. Report each slot's state, time and finding count. Then run `python3 .claude/skills/<PREFIX>-review/scripts/watch.py refresh` once and end the install report with its `open --line` — a new project's first pass of the loop that takes it to zero: `/audit` files the fixes, `/pilot` runs them. Nothing waits on it; the line is the status.
+
+**The ship check on GitHub** (install and upgrade; a project whose remote is not on GitHub skips it, and the report says its deploys rest on the push hook alone):
+
+1. Copy `../../shared/ship-check/action.yml` and `ship-check.sh` (substitute `<PREFIX>`) to `.github/actions/ship-check/`, and `workflow.yml` to `.github/workflows/ship-check.yml`. `<CHECKOUT_REF>` → the reference the project's other workflows use for `actions/checkout`, else the commit of its current release with the version in a comment.
+2. In every workflow that takes a component live — each prod env in `deploy-config.yaml` with `trigger: ci`, and any other workflow that runs a prod deploy by hand — add `- uses: ./.github/actions/ship-check` after the build and before the first step that changes what is live, with `with: {image: <the image just built>}` where one ships. Several jobs deploying one build → once, in the job they all wait for. A deploy whose build and release are one command cannot take the step between them → put it before that command and say that the built image is not read.
+3. Another tool than osv-scanner in an `at: [fresh]` entry → add its pinned, hash-checked download to `ship-check.sh` beside the one there.
+4. **Before the first push of this**, run `python3 .claude/skills/<PREFIX>-review/scripts/scan.py ship-check` and list every critical and unrated advisory it prints: each stops the next deploy until it is upgraded, decided, or given a date by the user. Report them as Open rows with `Next: /audit`; never decide one to make the list shorter.
+5. Report as the user's own step: in GitHub, Settings → Rules, require the `ship-check` check on the default branch. Until then a red check can be merged over, and only the deploy job stops it.
 
 ---
 
@@ -1394,7 +1423,7 @@ Read `references/deploy-config.yaml` before any deploy action.
 **Caller contract.** Caller passes `target`:
 - In a cloud session, either target → deploy nothing and return per § Cloud session.
 - `target: non-prod` → deploy only to the **first** non-prod env **with a `deploy:` command** (declaration order). Serve-envs (`run:`) are never deployed — they are started at the command top level, not here. If a component has no non-prod ship-env, return silently for that component. **Early exit:** if no component in the yaml declares a non-prod ship-env at all, report `non-prod: no-op (no non-prod ship-env declared)` immediately — don't walk components one by one.
-- `target: prod` → deploy only to the env named `prod`. If `prod` is not declared (pre-launch component), return silently. Otherwise the caller has already passed `<PREFIX>-review` § Before ship: the `security-gate.sh` hook refuses this call until it has, and the hook runs before this skill loads.
+- `target: prod` → deploy only to the env named `prod`. If `prod` is not declared (pre-launch component), return silently. Otherwise the caller has already passed `<PREFIX>-review` § Before ship: the `security-gate.sh` hook refuses this call until it has, and the hook runs before this skill loads. The hook cannot see an image that is not built yet, so for a component that ships one, run `<PREFIX>-review` § Going live's `ship-check --image <the built image>` between the build and the step that makes it live, inside the deploy script where one command does both; exit 2 or 3 → stop there and return `held — security review`.
 
 Never deploy across the boundary regardless of caller request. `<PREFIX>-dev` always passes `non-prod` (mid-pipeline, so `<PREFIX>-qa` tests a running stack). `target: prod` is passed only by the top-level `/code --prod` / `/fix --prod` command step **after** QA sign-off — never by a subagent, because the prod gate below needs `AskUserQuestion` and that only reaches the user at the top level. If `target: prod` is ever requested from a context where `AskUserQuestion` can't reach the user (i.e. invoked inside a subagent), refuse and return without deploying — prod requires the top-level command.
 

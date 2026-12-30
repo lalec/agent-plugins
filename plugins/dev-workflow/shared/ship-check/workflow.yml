@@ -1,0 +1,16 @@
+# .github/workflows/ship-check.yml — the pull request half of the ship check. The deploy jobs run the same action
+# again before going live, because a green check here goes stale the moment a new advisory is published.
+# Uses `pull_request`, never `pull_request_target`: it needs no secret and only reads.
+name: Ship check
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ship-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@<CHECKOUT_REF>
+      - uses: ./.github/actions/ship-check

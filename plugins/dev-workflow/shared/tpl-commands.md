@@ -1558,6 +1558,8 @@ Commit the batch's statements and items together, then reproject: `python3 .clau
 Report per `.claude/skills/code/references/close-out.md` — the five blocks, the closing line, the same closed status words. `<N> assessed` is a Status row. Anything still unassessed — `--max-packages` or the allowance stopped the run — is an Open row with `Next: /audit`, **naming the packages it sits in** and what stopped the run, since a bare count tells the next run nothing about what it is ranking. Each `affected` one filed is an Emerged row naming its roadmap id, and the closing line carries its fix command; an `affected` one you could not trace to a sink stays Open, because nobody else will pick it up.
 
 This lane runs no `<PREFIX>-dev`, so scope it uncovers has no writer but this one — file it per `.claude/skills/code/references/close-out.md` block 4 and cite the id.
+
+In a cloud session, push after each batch and end in a pull request, per `<PREFIX>-deploy` § Cloud session: a commit left on that machine is lost with it.
 ```
 
 ---

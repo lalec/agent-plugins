@@ -24,7 +24,7 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 | 18 hooks | Keep the process from being skipped: skills load before edits, handoffs are gated, nothing pushes without a close-out and a security check, and a `/pilot` run can't stall or overspend. See [the hooks](#how-the-hooks-enforce-correctness). |
 | Secrets wrapper | **Values stay out of sight.** Secrets are used by name through `srun`, from your Keychain, 1Password, Dashlane, LastPass, AWS or GCP, and masked out of output. It is its own plugin; `/srun:setup` protects any other project too. |
 | `/code`, `/fix` | Run the full pipeline (dev → qa → pm) from one line, with one gate that states what done means and what will prove it. `--prod` ships after sign-off, `--no-push` stays local, `--regression full` runs the whole suite. |
-| `/pilot` | **The autonomous lane.** Give it a goal or roadmap ids; it works task after task unattended, within your Claude allowance and a weekly budget, and ends with one close-out. `--gates` puts your open decisions to you in one sitting. |
+| `/pilot` | **The autonomous lane.** Give it a goal or roadmap ids; it sorts everything the goal covers first — ready, needs your decision, needs a plan, already finished, only you can do — asks what it needs in one sitting, then works task after task unattended until nothing is left, within your Claude allowance and a weekly budget, and ends with one close-out. `--gates` puts your open decisions to you in one sitting. |
 | `/tweak` | The light lane for small rounds — pixel nudges, copy, hotfixes — verified inline, with one close-out at push time. |
 | `/audit` | Turns scanner output into decisions: each finding is exploitable here or not, with the reason. See [Decide which vulnerabilities matter](#decide-which-vulnerabilities-matter). |
 | `/revert` | `git revert` (never reset), scoped re-verification and a logged reversal. |
@@ -157,7 +157,7 @@ Runs `myapp-debug` → `myapp-dev` → `myapp-qa` → `myapp-pm`.
 ```
 /pilot <goal — e.g. all open roadmap items, or improve an area until criteria pass>
 ```
-It splits the goal into tasks, asks one gate up front (or none, when you typed the item ids), then works unattended:
+It gives everything the goal covers a route, asks once up front (when you typed the item ids, only for a decision that's missing), then works unattended until nothing is left:
 - A decision a task needs is taken the way the run would recommend, and reported, so one word overturns it.
 - Anything that can't be undone, spends beyond its grant or reaches real people is parked for you.
 - Push and prod deploy happen once, at the close-out. A push carrying something only you may accept waits for you under Open.

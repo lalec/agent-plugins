@@ -94,7 +94,7 @@ PATH_MAP=(
   '^\.claude/graph/edges\.jsonl$:EXEMPT'
   '^\.claude/pilot/:EXEMPT'
   '^\.claude/graph/:<PREFIX>-graph'
-  '^\.claude/skills/(code|fix|pilot|tweak|audit|revert|tidy|whats-up|roadmap|blueprint|wrap|design|handover|proceed)/:OPEN'
+  '^\.claude/skills/(code|fix|pilot|tweak|audit|revert|tidy|whats-up|next|roadmap|blueprint|wrap|design|handover|proceed)/:OPEN'
 <SKILL_SELF_OWNERSHIP_ENTRIES>
   '^\.claude/skills/:<PREFIX>-skill'
   '^\.claude/hooks/|^\.claude/agents/:<PREFIX>-skill'
@@ -145,7 +145,7 @@ PATH_MAP=(
   '^\.claude/graph/edges\.jsonl$:EXEMPT'
   '^\.claude/pilot/:EXEMPT'
   '^\.claude/graph/:myapp-graph'
-  '^\.claude/skills/(code|fix|pilot|tweak|audit|revert|tidy|whats-up|roadmap|blueprint|wrap|design|handover|proceed)/:OPEN'
+  '^\.claude/skills/(code|fix|pilot|tweak|audit|revert|tidy|whats-up|next|roadmap|blueprint|wrap|design|handover|proceed)/:OPEN'
   '^\.claude/skills/myapp-backend/:myapp-backend'
   '^\.claude/skills/myapp-frontend/:myapp-frontend'
   '^\.claude/skills/myapp-deploy/:myapp-deploy'

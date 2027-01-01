@@ -31,6 +31,7 @@ A multi-agent delivery workflow for Claude Code. One agent builds, one reviews a
 | `/tidy` | Sorts leftover work — dirty tree, stashes, worktrees, stale branches — into commit, deliver, discard or ignore, after checking history for what each one is. |
 | `/design` | 2–3 HTML variants built on your app's existing patterns and words; the winner goes to `/code` *(if a design skill is present)*. |
 | `/whats-up` | Where the project stands, read cold: what's blocked on you, what's half-finished, what to do next, with the commands to paste. Changes nothing. |
+| `/next` | Starts the command `/whats-up` gives as *Next*, so you don't paste it. |
 | `/roadmap` | Ranks open items, milestone first, and runs the top ones as a `/pilot` mission or one through `/code`. |
 | `/blueprint` | Plans on the strongest model and writes the plan to the roadmap as items sized for `/pilot`, each checked against the code first. |
 | `/handover`, `/proceed` | Save a session's state to a file and pick it up in a fresh session, with a drift check first. |
@@ -258,6 +259,12 @@ Reads every store that outlives a session — roadmap, unproven checks, unpushed
 - A decision is put to you only if you can make it today.
 - It ends with three commands to paste: *Next*, *All* (one `/pilot` mission), *Loop all*.
 - A word after it filters to one feature or path.
+
+To skip the paste:
+```
+/next
+```
+It starts the *Next* command from the report you just read, or reads the project itself when there is none. It asks nothing of its own; the command it starts still asks what it normally would. It stops and tells you when the next step is yours to do, or when something is already running.
 
 ### Continue in a fresh session
 ```

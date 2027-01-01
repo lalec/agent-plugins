@@ -1268,9 +1268,53 @@ Report per `.claude/skills/code/references/close-out.md` — the same five block
 
 **Closing block — `Next:`, `All:` and `Loop all:`, each runnable as printed.** `.claude/skills/code/references/close-out.md` derives one closing line from the Open rows, and its table assumes one command closes them. This lane's reader wants to paste something and leave, and there are exactly three things they might want to run: the next item, everything unfinished in one sitting, or the whole queue for the day. A run already outlasts a usage limit by itself (`pilot.md § Step 2`), so no line exists only to survive one. So this lane ends with three lines instead of one — its second sanctioned inversion, alongside Emerged — and **every one of them is a command exactly as a `Next` cell is**: no prose path, no `Then:`, no stage the reader has to expand into commands themselves. A closing line that says "then the two repair rows" has made the reader the batching mechanism, which is the failure the batch rule exists to prevent.
 
-- **`Next:`** — the top Open row's `Next`, verbatim; the ordering rule above already put the row that unblocks the others first. No Open row a run can execute → the top-ranked backlog item per `.claude/skills/roadmap/SKILL.md § Rank`: `/pilot --items <umbrella-id>` when it is a plan, `/blueprint <umbrella-id>` when it is a milestone umbrella with no open children yet, else `/fix <id>` or `/code <id>` classified as `roadmap.md § Step 3` does — never a bare `/roadmap`, which would ask the reader what this line already knows.
+- **`Next:`** — the top Open row's `Next`, verbatim; the ordering rule above already put the row that unblocks the others first. No Open row a run can execute → the top-ranked backlog item per `.claude/skills/roadmap/SKILL.md § Rank`: `/pilot --items <umbrella-id>` when it is a plan, `/blueprint <umbrella-id>` when it is a milestone umbrella with no open children yet, else `/fix <id>` or `/code <id>` classified as `roadmap.md § Step 3` does — never a bare `/roadmap`, which would ask the reader what this line already knows. `/next` starts this line for a reader who would rather not paste it; the line is printed the same either way.
 - **`All:`** — one command that runs every Open row a run can execute, in this table's order, and stops: `/pilot --max-tasks <N>`, with `N` the count of those rows. The standing mission takes exactly this report's rows before it appends the backlog (`pilot.md § Step 1`, *the standing mission's tasks*), so the cap is what makes "all unfinished business" mean that and not "the first ten of everything". Rows a run cannot take — `verify live`, `none — leave held`, `/tidy`, a `[large]` item, and the in-progress items a still-parked gate `releases` — are outside `N` and stay in the table; one trailing clause says they are yours (the released items run on the firing after the gate is answered). No executable Open row → `/pilot --items <id>,…`, the ranked top of the backlog up to ten, so the reader sees which neighbours the `Next:` item would run with. **Append `--grant <unit>=<M>` for every metered lane an executable row routes to** — read from the `pilot-lane:` `spend:` of the command that row's `Next` names, in the same frontmatter scan Step 1 already runs — with `M` the sum of the cohort sizes those rows state in `Why it is open`. The standing mission asks no Budget question and drops a metered task nobody granted for, so without this flag the second half of the queue does not run and nothing would have said so.
 - **`Loop all:`** — `/loop 30m /pilot --max-tasks 1` with the same `--grant` flags (the standing mission is unattended by definition): the same rows, then the ranked backlog, one task per firing for as long as the session is left open — the one loop the workflow proposes, and only because the backlog has no end. It is printed for you to type; the run never starts it. It is a fixed interval, never self-paced, for the reason `pilot.md § Usage` gives.
+```
+
+---
+
+## § /next — skills/next/SKILL.md
+
+```markdown
+---
+name: next
+description: Run the command /whats-up closes with as its Next line, without pasting it. Started only by a person typing /next.
+disable-model-invocation: true
+---
+
+# Next
+
+**Usage:** `/next` — starts the command `/whats-up` prints as `Next:`. It takes no arguments; to change the line, paste it and edit it.
+
+**Examples:**
+- `/next`
+
+`/whats-up` ends on a command for a person to copy, and on a phone the copy is the slow step. Measured: a report printed `Next:`, and three hours later its reader asked which command to run, then whether that meant the line exactly as printed, before pasting it. This command is that paste. **It selects nothing and decides nothing**: which command is next is `.claude/skills/whats-up/SKILL.md`'s answer, and the run belongs to the command it starts.
+
+**Only a person starts it** — that is the `disable-model-invocation` line. "What's next?" asked in chat is a question for `/whats-up`, never a licence to start work.
+
+## Step 1 — Find the line
+
+- **A `/whats-up` report is in this conversation, as printed, and nothing has run since** (no command, no commit, no edit) → take the command in its `Next:` line. The report the person read is the one they are answering; a second read could rank differently and start something they never saw.
+- **Otherwise** — no report, something ran after it, or a compaction left only a summary of it → run `.claude/skills/whats-up/SKILL.md` **Steps 1–3** exactly as that command runs them, and derive the line as its `§ Done` *Closing block* defines `Next:`. Print no report: show the `Verdict` line and the row the line came from, and nothing else of the read.
+
+Re-check nothing here. A line goes stale only in ways the command it names already tests at its own entry — an id closed since, a tree that moved, another run's marker.
+
+## Step 2 — Start it, or say why not
+
+Print `Next: <the line>`, then invoke that command with its arguments in the same turn. **Typing `/next` is typing that line**: the command treats its arguments as typed by the person, and asks its own gate exactly as it would have. Ask nothing here and never pre-answer that gate — it asks about the plan the command derives, which this command has not seen.
+
+Stop instead, printing the line and one sentence of why, when:
+
+- the verdict is **busy** — a declared store says something is running now, and a second writer on its paths is what that verdict exists to prevent;
+- the line is not a command this session runs — `in <repo>: …` belongs to that repo's session, and `verify live`, `none — leave held` or any line not starting with `/` is the person's to do;
+- no line could be derived, because the store that would have named it was not read. Say which store.
+
+## Done
+
+No close-out of its own. The command it started reports per `.claude/skills/code/references/close-out.md`; on a stop, what Step 2 printed is the whole output.
 ```
 
 ---

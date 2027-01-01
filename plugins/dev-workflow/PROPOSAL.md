@@ -1,6 +1,6 @@
 # Proposal: finish what was asked, on any machine
 
-**Status:** proposal, 2026-12-30. Change 4 and the scoping half of change 1 are built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
+**Status:** proposal, 2026-12-30. Change 4 and, of change 1, scoping and repair are built. No template, hook or contract line changes until its step below is picked up. Delete each section when its change ships; the contract then holds the rule.
 
 **Goal.** You give one goal. The run carries it until every item is done or needs something only you can give, and the result is a pull request, not commits on one machine. Where it runs makes no difference to the rules.
 
@@ -37,6 +37,8 @@ Two branches, `ask-only-for-input` and `run-to-done`, are finished but not pushe
 ### 1. A goal runs to its end
 
 **Built: scoping.** `/pilot` gives every item a goal covers one route, asks the missing decisions once, has the large ones planned, and has no default task cap. The rule is in `CONTRACT.md` under Scope.
+
+**Built: repair.** A task is repaired per blocker, not per task; a failed task holds back only the tasks that need it; and a run closes out only on a stop. The rule is in `CONTRACT.md` under Commands. Written without sight of `run-to-done`, which is recorded as doing the first and the last: when that branch is pushed, keep one version.
 
 Left:
 

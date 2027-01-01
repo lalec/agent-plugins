@@ -162,6 +162,7 @@ It gives everything the goal covers a route, asks once up front (when you typed 
 - Anything that can't be undone, spends beyond its grant or reaches real people is parked for you.
 - Push and prod deploy happen once, at the close-out. A push carrying something only you may accept waits for you under Open.
 - It pauses between tasks before the 5-hour limit and sets one wake-up for the reset, rather than dying mid-task.
+- A task QA sends back is repaired for as long as each round fixes what QA named. Only a problem that survives two rounds, the second a different approach on your session's model, fails the task. A failed task holds back the tasks that need it, and the rest still run.
 
 `--max-tasks N` caps what you selected; `--unattended` skips the gate, so a loop over named items never waits on you. It ends with a mission report and, if it stopped short, a resume line.
 
